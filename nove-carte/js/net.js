@@ -1,9 +1,9 @@
-// Stanze online via PeerJS. Il telefono di chi crea la stanza (Host) fa da arbitro:
+// Stanze online. I messaggi passano dai server di relay.js, cifrati per ogni giocatore. Il telefono di chi crea la stanza (Host) fa da arbitro:
 // tiene lo stato, controlla le mosse e manda a ciascuno solo ciò che può vedere.
 import { createGame, applyMove, autoMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS } from './engine.js';
+import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor } from './relay.js';
 
-const VERSION = 1; // da aumentare se cambiano i messaggi o le regole
-const PREFIX = 'nove-carte-';
+const VERSION = 2; // da aumentare se cambiano i messaggi o le regole
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // senza I e O, facili da confondere
 const PING_MS = 4000;
 const DEAD_MS = 13000;
@@ -23,19 +23,45 @@ export const store = {
   del(key) { try { localStorage.removeItem('nc.' + key); } catch { /* idem */ } },
 };
 
-// 'nc.peer' in localStorage serve solo ai test, per usare un server PeerJS locale.
-const makePeer = (id) => {
-  const options = { debug: 0, ...(store.get('peer') || {}) };
-  return id ? new window.Peer(id, options) : new window.Peer(options);
-};
+// 'nc.servers' in localStorage serve solo ai test, per usare server locali.
+const servers = () => store.get('servers') || SERVERS;
 
-const send = (conn, msg) => { try { if (conn?.open) conn.send(msg); } catch { /* si riconnetterà */ } };
+/** Canale cifrato verso un altro telefono. I messaggi sono numerati per scartare i doppioni. */
+class Channel {
+  constructor(relay, from, to, key) {
+    Object.assign(this, { relay, from, to, key, sent: 0, got: new Set(), queue: Promise.resolve() });
+  }
+
+  send(msg) {
+    const n = ++this.sent;
+    this.queue = this.queue.then(async () => {
+      this.relay.publish(this.to, JSON.stringify({ k: 'data', f: this.from, d: await seal(this.key, { n, m: msg }) }));
+    }).catch(() => { /* si recupera con il prossimo ping */ });
+  }
+
+  /** Restituisce il messaggio, oppure null se è un doppione o non è leggibile. */
+  async open(d) {
+    let box;
+    try { box = await unseal(this.key, d); } catch { return null; }
+    if (!Number.isInteger(box?.n) || this.got.has(box.n)) return null;
+    this.got.add(box.n);
+    if (this.got.size > 200) this.got.delete(this.got.values().next().value);
+    return box.m && typeof box.m === 'object' ? box.m : null;
+  }
+}
+
+const parse = (text) => {
+  try { const m = JSON.parse(text); return m && typeof m === 'object' ? m : null; } catch { return null; }
+};
+const ID = /^[0-9a-f]{32}$/;
 
 export class Host {
-  /** on.state(snapshot), on.link(ok), on.error(testo), on.fatal(testo) */
+  /** on.state(snapshot), on.link(ok, info), on.servers(collegati, totale), on.error(testo), on.fatal(testo) */
   constructor(on, { name, saved } = {}) {
     this.on = on;
-    this.conns = new Map(); // id giocatore -> connessione
+    this.conns = new Map(); // id giocatore -> canale
+    this.guests = new Map(); // id telefono -> promessa del canale
+    this.rev = 0;
     this.closed = false;
     if (saved) {
       this.code = saved.code;
@@ -50,76 +76,78 @@ export class Host {
       this.seats = [];
       this.nextId = 1;
     }
-    this.resuming = !!saved;
     this.since = Date.now();
-    this.open();
+    this.open().catch(() => on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'));
     this.timer = setInterval(() => this.heartbeat(), PING_MS);
     queueMicrotask(() => this.changed());
   }
 
-  open() {
+  async open() {
+    [this.topic, this.keys] = await Promise.all([topicFor(this.code), makeKeys()]);
     if (this.closed) return;
-    const peer = this.peer = makePeer(PREFIX + this.code);
-    const current = () => this.peer === peer && !this.closed;
-    peer.on('open', () => { if (current()) { this.resuming = true; this.on.link(true); } });
-    peer.on('connection', (conn) => this.accept(conn));
-    peer.on('disconnected', () => { if (current()) { this.on.link(false); this.retry(); } });
-    peer.on('error', (e) => {
-      if (!current()) return;
-      if (e.type === 'browser-incompatible') return this.on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.');
-      if (e.type === 'unavailable-id' && !this.resuming) { // codice già usato da altri
-        this.code = newCode();
-        this.changed();
-      }
-      if (['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
-        this.on.link(false);
-        this.retry();
-      }
+    this.relay = new Relay(servers(), this.topic, {
+      onMessage: (text) => this.receive(text),
+      onStatus: (n) => { this.on.servers(n, this.relay.total); this.on.link(n > 0); },
     });
+    this.slowTimer = setTimeout(() => { if (!this.closed && !this.relay.count) this.on.link(false); }, 6000);
   }
 
-  retry(delay = 2500) {
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => {
-      if (this.closed || (this.peer.open && !this.peer.disconnected)) return;
-      // Con peer ancora vivo le connessioni già aperte restano in piedi.
-      if (!this.peer.destroyed && this.peer.disconnected) {
-        try { this.peer.reconnect(); this.retry(8000); return; } catch { /* ricrea sotto */ }
+  wake() { this.relay?.wake(); }
+
+  async receive(text) {
+    const msg = parse(text);
+    if (this.closed || !msg || !ID.test(msg.f)) return;
+    const to = `${this.topic}/${msg.f}`;
+    if (msg.k === 'knock' && typeof msg.pub === 'string') {
+      if (!this.guests.has(msg.f)) {
+        if (this.guests.size >= 60) this.forgetOldest();
+        const channel = sharedKey(this.keys, msg.pub).then((key) => Object.assign(new Channel(this.relay, 'host', to, key), { seen: Date.now() }));
+        this.guests.set(msg.f, channel);
+        channel.catch(() => this.guests.delete(msg.f));
       }
-      const old = this.peer;
-      this.open();
-      old.destroy();
-      this.retry(12000);
-    }, delay);
-  }
-
-  wake() { if (this.peer.disconnected || this.peer.destroyed) this.retry(0); }
-
-  accept(conn) {
-    conn.on('data', (msg) => {
+      this.relay.publish(to, JSON.stringify({ k: 'welcome', pub: this.keys.public }));
+    } else if (msg.k === 'data') {
+      const pending = this.guests.get(msg.f);
+      // Il banco è stato ricaricato: il telefono deve ripresentarsi.
+      if (!pending) { this.relay.publish(to, JSON.stringify({ k: 'reset' })); return; }
+      const conn = await pending.catch(() => null);
+      const m = conn && await conn.open(msg.d);
+      if (!m || this.closed) return;
       conn.seen = Date.now();
-      if (!msg || typeof msg !== 'object') return;
-      if (msg.t === 'hello') this.hello(conn, msg);
-      else if (msg.t === 'move') this.move(conn.member, msg.move, msg.seq, conn);
-      else if (msg.t === 'bye') this.leave(conn);
-    });
-    const drop = () => {
-      const m = conn.member;
-      if (m === undefined || this.conns.get(m) !== conn) return;
-      this.conns.delete(m);
-      const member = this.member(m);
-      if (member) { member.online = false; this.changed(); }
-    };
-    conn.drop = drop;
-    conn.on('close', drop);
-    conn.on('error', drop);
+      if (m.t === 'hello') this.hello(conn, m);
+      else if (m.t === 'move') this.move(conn.member, m.move, m.seq, conn);
+      else if (m.t === 'bye') this.leave(conn);
+      else if (m.t === 'ping') this.pinged(conn, m);
+    }
+  }
+
+  forgetOldest() {
+    const active = new Set(this.conns.values());
+    for (const [id, pending] of this.guests) {
+      pending.then((c) => { if (!active.has(c)) this.guests.delete(id); }, () => {});
+    }
+  }
+
+  pinged(conn, msg) {
+    const m = this.member(conn.member);
+    if (!m) return;
+    if (!this.conns.has(m.id)) { this.conns.set(m.id, conn); m.online = true; m.auto = false; this.changed(); return; }
+    if (this.conns.get(m.id) !== conn) return;
+    conn.send({ t: 'pong' });
+    if (msg.rev !== this.rev) this.sendState(m.id, conn); // un aggiornamento si era perso
+  }
+
+  drop(id) {
+    this.conns.delete(id);
+    const m = this.member(id);
+    if (m) { m.online = false; this.changed(); }
   }
 
   member(id) { return this.members.find((m) => m.id === id); }
 
   hello(conn, msg) {
-    if (this.closed || conn.member !== undefined) return;
-    const refuse = (text) => { send(conn, { t: 'refused', text }); setTimeout(() => conn.close(), 800); };
+    if (conn.member !== undefined) { if (this.conns.get(conn.member) === conn) this.sendState(conn.member, conn); return; }
+    const refuse = (text) => conn.send({ t: 'refused', text });
     if (msg.v !== VERSION) return refuse('Versione diversa dal creatore della stanza. Chiudete e riaprite l’app su tutti i telefoni.');
     if (typeof msg.token !== 'string' || msg.token.length !== 32) return refuse('Collegamento non valido.');
     let m = this.members.find((x) => x.token === msg.token);
@@ -130,9 +158,8 @@ export class Host {
       this.members.push(m);
     }
     const old = this.conns.get(m.id);
-    if (old && old !== conn) { send(old, { t: 'refused', text: 'Ti sei collegato da un’altra finestra.' }); setTimeout(() => old.close(), 800); }
+    if (old && old !== conn) { old.member = undefined; old.send({ t: 'refused', text: 'Ti sei collegato da un’altra finestra.' }); }
     conn.member = m.id;
-    conn.seen = Date.now();
     this.conns.set(m.id, conn);
     m.online = true;
     m.auto = false;
@@ -150,6 +177,7 @@ export class Host {
     const id = conn.member;
     if (id === undefined || this.conns.get(id) !== conn) return;
     this.conns.delete(id);
+    conn.member = undefined;
     const m = this.member(id);
     if (!m) return;
     if (this.game) { m.online = false; m.auto = true; } else this.members = this.members.filter((x) => x !== m);
@@ -162,7 +190,7 @@ export class Host {
     const conn = this.conns.get(id);
     this.conns.delete(id);
     this.members = this.members.filter((m) => m.id !== id);
-    if (conn) { send(conn, { t: 'refused', text: 'Chi ha creato la stanza ti ha tolto dal tavolo.' }); setTimeout(() => conn.close(), 800); }
+    conn?.send({ t: 'refused', text: 'Chi ha creato la stanza ti ha tolto dal tavolo.' });
     this.changed();
   }
 
@@ -197,7 +225,7 @@ export class Host {
       applyMove(this.game, seat, move);
     } catch (e) {
       if (!(e instanceof MoveError)) throw e;
-      if (conn) send(conn, { t: 'error', text: e.message }); else this.on.error(e.message);
+      if (conn) conn.send({ t: 'error', text: e.message }); else this.on.error(e.message);
       return;
     }
     this.changed();
@@ -232,11 +260,14 @@ export class Host {
     return { ...base, stage: 'game', view };
   }
 
+  sendState(id, conn) { conn.send({ t: 'state', rev: this.rev, state: this.snapshot(id) }); }
+
   changed() {
     if (this.closed) return;
+    this.rev++;
     const { code, members, game, seats, nextId } = this;
     store.set('host', { code, members, game, seats, nextId, at: Date.now() });
-    for (const [id, conn] of this.conns) send(conn, { t: 'state', state: this.snapshot(id) });
+    for (const [id, conn] of this.conns) this.sendState(id, conn);
     this.on.state(this.snapshot(0));
     this.scheduleAuto();
   }
@@ -246,110 +277,117 @@ export class Host {
     // Dopo una sospensione del telefono i "seen" sono vecchi: si riparte da zero.
     if (now - this.since > PING_MS * 2) for (const c of this.conns.values()) c.seen = now;
     this.since = now;
-    for (const conn of [...this.conns.values()]) {
-      if (now - conn.seen > DEAD_MS) { conn.drop(); conn.close(); } else send(conn, { t: 'ping' });
-    }
+    for (const [id, conn] of [...this.conns]) if (now - conn.seen > DEAD_MS) this.drop(id);
   }
 
   close() {
-    for (const conn of this.conns.values()) send(conn, { t: 'refused', text: 'Chi ha creato la stanza l’ha chiusa.' });
+    for (const conn of this.conns.values()) conn.send({ t: 'refused', text: 'Chi ha creato la stanza l’ha chiusa.' });
     this.closed = true;
     clearInterval(this.timer);
-    clearTimeout(this.retryTimer);
+    clearTimeout(this.slowTimer);
     clearTimeout(this.autoTimer);
     store.del('host');
-    const peer = this.peer;
-    setTimeout(() => peer.destroy(), 600);
+    setTimeout(() => this.relay?.close(), 800);
   }
 }
 
 export class Guest {
   constructor(on, { code, name }) {
-    this.on = on;
-    this.code = code;
-    this.name = name;
-    this.closed = false;
-    this.joined = false;
-    this.failures = 0;
+    Object.assign(this, { on, code, name, closed: false, joined: false, linked: false, rev: 0 });
     const saved = store.get('guest');
     this.token = saved?.code === code && saved.token ? saved.token : newToken();
     store.set('guest', { code, token: this.token, name, at: Date.now() });
-    this.connect();
-    this.timer = setInterval(() => this.heartbeat(), PING_MS);
+    this.open().catch(() => { this.stop(); on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'); });
   }
 
-  connect() {
+  async open() {
+    this.topic = await topicFor(this.code);
+    this.id = newToken();
+    this.keys = await makeKeys();
     if (this.closed) return;
-    clearTimeout(this.retryTimer);
-    this.peer?.destroy();
-    this.started = Date.now();
-    this.conn = null;
-    const peer = this.peer = makePeer();
-    const current = () => this.peer === peer && !this.closed;
-    peer.on('open', () => {
-      if (!current()) return;
-      const conn = this.conn = peer.connect(PREFIX + this.code, { reliable: true, serialization: 'json' });
-      conn.on('open', () => {
-        if (!current()) return;
-        this.seen = Date.now();
-        send(conn, { t: 'hello', v: VERSION, token: this.token, name: this.name });
-      });
-      conn.on('data', (msg) => { if (current()) this.receive(msg); });
-      conn.on('close', () => { if (current()) this.lost('closed'); });
-      conn.on('error', () => { if (current()) this.lost('blocked'); });
+    this.since = Date.now();
+    this.relay = new Relay(servers(), `${this.topic}/${this.id}`, {
+      onMessage: (text) => this.receive(text),
+      onStatus: (n) => { this.on.servers(n, this.relay.total); if (n && !this.linked) this.knock(); },
     });
-    peer.on('error', (e) => {
-      if (!current()) return;
-      if (e.type === 'browser-incompatible') { this.stop(); this.on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'); return; }
-      if (this.linked && e.type !== 'peer-unavailable') return; // la connessione diretta regge anche senza server
-      this.lost(e.type === 'peer-unavailable' ? 'missing' : e.type === 'webrtc' ? 'blocked' : 'server');
-    });
+    this.timer = setInterval(() => this.heartbeat(), 2000);
   }
 
-  receive(msg) {
+  /** Si presenta al banco. Si ripete finché non arriva lo stato della stanza. */
+  knock() { this.relay.publish(this.topic, JSON.stringify({ k: 'knock', f: this.id, pub: this.keys.public })); }
+
+  async receive(text) {
+    const msg = parse(text);
+    if (this.closed || !msg) return;
+    if (msg.k === 'welcome' && typeof msg.pub === 'string') {
+      if (msg.pub !== this.hostKey) {
+        this.hostKey = msg.pub;
+        this.rev = 0;
+        this.channel = sharedKey(this.keys, msg.pub).then((key) => new Channel(this.relay, this.id, this.topic, key));
+      } else if (this.linked) return;
+      const channel = await this.channel.catch(() => null);
+      const now = Date.now();
+      if (channel && !this.linked && !(now - this.greeted < 1000)) { // i "welcome" arrivano da più server
+        this.greeted = now;
+        channel.send({ t: 'hello', v: VERSION, token: this.token, name: this.name });
+      }
+    } else if (msg.k === 'reset') {
+      if (!this.linked && !this.hostKey) return;
+      this.linked = false;
+      this.hostKey = null;
+      this.greeted = 0;
+      this.knock();
+    } else if (msg.k === 'data' && this.channel) {
+      const channel = await this.channel.catch(() => null);
+      const m = channel && await channel.open(msg.d);
+      if (m && !this.closed) this.handle(m);
+    }
+  }
+
+  handle(msg) {
     this.seen = Date.now();
-    if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'state') {
+      if (msg.rev < this.rev) return; // arrivato in ritardo da un server più lento
+      this.rev = msg.rev;
       this.linked = true;
       this.joined = true;
-      this.failures = 0;
       this.on.link(true);
       this.on.state(msg.state);
     } else if (msg.t === 'error') this.on.error(String(msg.text));
     else if (msg.t === 'refused') { this.stop(); this.on.fatal(String(msg.text)); }
   }
 
-  /** why: missing (stanza non trovata), blocked (rete), server, closed */
-  lost(why) {
-    this.linked = false;
-    this.failures++;
-    this.on.link(false, { why, failures: this.failures, joined: this.joined });
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.connect(), this.failures < 3 ? 1500 : 3500);
-  }
+  async tell(msg) { (await this.channel?.catch(() => null))?.send(msg); }
 
   heartbeat() {
+    const now = Date.now();
+    if (this.linked && now - this.seen > DEAD_MS) { this.linked = false; this.since = now - 6000; }
     if (this.linked) {
-      send(this.conn, { t: 'ping' });
-      if (Date.now() - this.seen > DEAD_MS) this.lost('closed');
-    } else if (Date.now() - this.started > 16000) this.lost('blocked');
+      this.beat = !this.beat;
+      if (this.beat) this.tell({ t: 'ping', rev: this.rev });
+      return;
+    }
+    this.knock();
+    if (this.joined) this.tell({ t: 'ping', rev: this.rev }); // il banco potrebbe ricordarsi di noi
+    if (now - this.since > 5000) this.on.link(false, { why: this.relay.count ? 'missing' : 'server', joined: this.joined });
   }
 
-  wake() { if (!this.linked || Date.now() - this.seen > PING_MS * 2) this.connect(); }
+  wake() {
+    this.relay?.wake();
+    if (this.linked) this.tell({ t: 'ping', rev: this.rev });
+  }
 
   play(move, seq) {
-    if (this.linked) send(this.conn, { t: 'move', move, seq });
+    if (this.linked && this.relay.count) this.tell({ t: 'move', move, seq });
     else this.on.error('Non sei collegato: sto riprovando.');
   }
 
   stop() {
     this.closed = true;
     clearInterval(this.timer);
-    clearTimeout(this.retryTimer);
     store.del('guest');
-    const peer = this.peer;
-    setTimeout(() => peer?.destroy(), 600);
+    setTimeout(() => this.relay?.close(), 800);
   }
 
-  close() { send(this.conn, { t: 'bye' }); this.stop(); }
+  close() { if (!this.closed) { this.tell({ t: 'bye' }); this.stop(); } }
 }

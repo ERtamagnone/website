@@ -12,6 +12,8 @@ let state = null;
 let installEvent = null;
 let wakeLock = null;
 let wasMyTurn = false;
+const CONNECTING = 'Mi collego ai server…';
+let serverText = CONNECTING; // mostrato in attesa: aiuta a capire cosa non va
 
 /* ---------- Avvisi e finestre ---------- */
 
@@ -42,8 +44,10 @@ function showLink(ok, info) {
   else if (info.why === 'missing') {
     title = info.joined ? 'Il telefono che fa da banco non risponde' : 'Stanza non trovata, riprovo…';
     help = info.joined ? 'La partita riprende quando chi ha creato la stanza riapre l’app.' : 'Controlla il codice. Chi ha creato la stanza deve tenere l’app aperta.';
-  } else if (info.why === 'server') help = 'Il servizio di collegamento non risponde. Controlla internet.';
-  else if (info.failures >= 2) help = 'Se non si collega, provate a stare tutti sullo stesso Wi-Fi.';
+  } else {
+    title = 'Nessun server raggiungibile, riprovo…';
+    help = 'Controlla internet, oppure passa da Wi-Fi a rete mobile o viceversa.';
+  }
   linkBox.replaceChildren(h('p', {}, title), ...(help ? [h('p', {}, help)] : []));
   linkBox.hidden = false;
 }
@@ -62,6 +66,11 @@ const events = {
     keepAwake();
   },
   link: showLink,
+  servers(n, total) {
+    serverText = `Server collegati: ${n} su ${total}`;
+    const el = document.getElementById('servers');
+    if (el) el.textContent = serverText;
+  },
   error: toast,
   fatal(text) { end(); openDialog([h('h2', {}, 'Sei fuori dalla stanza'), h('p', {}, text)], [['Va bene', 'main']]); },
 };
@@ -70,6 +79,7 @@ function end() {
   session?.close?.();
   session = null;
   state = null;
+  serverText = CONNECTING;
   linkBox.hidden = true;
   wakeLock?.release?.().catch(() => {});
   wakeLock = null;
@@ -97,7 +107,7 @@ const act = {
     const code = cleanCode(rawCode);
     if (code.length !== CODE_LENGTH) { toast('Il codice ha 5 lettere'); document.getElementById('code')?.focus(); return; }
     session = new Guest(events, { code, name });
-    renderWaiting(root, `Entro nella stanza ${code}…`, end);
+    renderWaiting(root, `Entro nella stanza ${code}…`, serverText, end);
   },
   play(move) { session?.play(move, state.view.seq); },
   auto(seat) { session.setAuto(seat); },
@@ -142,7 +152,7 @@ const hashCode = () => { const c = cleanCode(location.hash); return c.length ===
 function draw() {
   if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
   else if (!state) return;
-  else if (state.stage === 'lobby') renderLobby(root, state, { url: roomUrl(), act });
+  else if (state.stage === 'lobby') renderLobby(root, state, { url: roomUrl(), serverText, act });
   else if (state.view.phase === 'end') renderEnd(root, state, act);
   else renderTable(root, state, act);
 }
