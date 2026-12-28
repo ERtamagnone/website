@@ -50,7 +50,7 @@ export function capture(root) {
   shot.deck = measure(root.querySelector('.deck'));
   const pile = root.querySelector('.pile');
   shot.middle = { ...measure(pile), w: shot.deck.w, h: shot.deck.h };
-  for (const el of root.querySelectorAll('[data-seat]')) shot.seats.set(Number(el.dataset.seat), { ...measure(el), w: 28, h: 40, rot: '0deg' });
+  for (const el of root.querySelectorAll('[data-seat]')) shot.seats.set(Number(el.dataset.seat), { ...measure(el), w: 30, h: 43, rot: '0deg' });
   shot.downs = [...root.querySelectorAll('.spot')].map(measure);
   return shot;
 }
@@ -89,6 +89,37 @@ function ring(at, kind, delay) {
   run(el, [{ transform: 'scale(.4)', opacity: 0 }, { transform: 'scale(.8)', opacity: 1, offset: 0.25 }, { transform: 'scale(1.9)', opacity: 0 }],
     { duration: 520, delay, easing: EASE_OUT }).onfinish = () => el.remove();
 }
+
+/** Il 2 riavvolge la scala: le carte sotto girano all'indietro in un vortice e poi tornano al loro posto. */
+function rewind(root, faces, at, glyph, delay) {
+  ring(at, 'wave', delay);
+  ring(at, 'wave thin', delay + 150);
+  faces.forEach(({ face, at: from }, i) => {
+    const box = div('fly', face);
+    box.style.cssText = `--card-w:${from.w}px;--card-h:${from.h}px;left:${at.x - from.w / 2}px;top:${at.y - from.h / 2}px`;
+    getLayer().append(box);
+    const begin = (i / faces.length) * Math.PI * 2;
+    const frames = [{ transform: `translate(${from.x - at.x}px, ${from.y - at.y}px) rotate(${from.rot})`, opacity: 1 }];
+    for (let k = 1; k <= 8; k++) {
+      const a = begin - (k / 8) * Math.PI * 1.6;
+      const far = Math.sin((k / 8) * Math.PI) * 74;
+      frames.push({ transform: `translate(${Math.cos(a) * far}px, ${Math.sin(a) * far}px) rotate(${-k * 45}deg) scale(${1 - k * 0.07})`, opacity: k < 6 ? 1 : (8 - k) / 3 });
+    }
+    run(box, [{ visibility: 'hidden' }, { visibility: 'visible' }], { duration: 1, delay });
+    run(box, frames, { duration: 640, delay }).onfinish = () => box.remove();
+  });
+  for (const el of root.querySelectorAll('.pile .card')) {
+    if (rankOf(el) !== 2) run(el, [{ opacity: 1 }, { opacity: 0, offset: 0.02 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }], { duration: 760, delay, fill: 'none' });
+  }
+  if (glyph) {
+    const mark = div('mark', glyph);
+    mark.style.cssText = `left:${at.x - 55}px;top:${at.y - 55}px`;
+    getLayer().append(mark);
+    run(mark, [{ transform: 'rotate(120deg) scale(.6)', opacity: 0 }, { transform: 'rotate(-40deg) scale(1)', opacity: 1, offset: 0.4 }, { transform: 'rotate(-240deg) scale(1.25)', opacity: 0 }],
+      { duration: 760, delay, easing: EASE_OUT }).onfinish = () => mark.remove();
+  }
+}
+const rankOf = (el) => (Number(el.dataset.card) % 13) + 2;
 
 /** Le carte eliminate dal 10 schizzano via dal tavolo. */
 function scatter(faces, delay) {
@@ -152,9 +183,14 @@ export function animateTable(root, before, view, event, face) {
     });
     next = FLY + (event.cards.length - 1) * 50;
     if (event.k === 'play') {
-      const kind = view.pileCount === 0 ? 'fire' : event.reset ? 'wave' : null;
-      if (kind) ring(now.middle, kind, next - 60);
-      if (kind === 'fire') scatter(before.pile.map((c) => ({ face: face(c), at: before.cards.get(c) })), next - 40);
+      const at = { ...now.middle, ...(now.pile.length ? now.cards.get(now.pile[now.pile.length - 1]) : {}) };
+      if (event.reset) rewind(root, before.pile.map((c) => ({ face: face(c), at: before.cards.get(c) })), at, face(event.cards[0]).querySelector('.s svg'), next - 40);
+      else if (view.pileCount === 0) {
+        ring(now.middle, 'fire', next - 60);
+        scatter(before.pile.map((c) => ({ face: face(c), at: before.cards.get(c) })), next - 40);
+      }
+      const place = root.querySelector(`[data-seat="${event.p}"]`);
+      if (event.stage && place) run(place, [{ transform: 'scale(1)' }, { transform: 'scale(1.1)' }, { transform: 'scale(1)' }], { duration: 420, delay: next, fill: 'none' });
       if (event.place) confetti(mine ? now.downs[1] : seat, 26, next);
     } else next += HOLD;
   }

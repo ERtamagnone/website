@@ -3,7 +3,7 @@
 import { createGame, applyMove, autoMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS } from './engine.js';
 import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor } from './relay.js';
 
-const VERSION = 3; // da aumentare se cambiano i messaggi o le regole
+const VERSION = 4; // da aumentare se cambiano i messaggi o le regole
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // senza I e O, facili da confondere
 const PING_MS = 4000;
 const DEAD_MS = 13000;
@@ -220,7 +220,8 @@ export class Host {
   move(id, move, seq, conn) {
     const seat = this.seats.indexOf(id);
     if (!this.game || seat < 0) return;
-    if (this.game.phase === 'play' && seq !== this.game.seq) return; // doppio tocco o vista vecchia
+    // Doppio tocco o vista vecchia. Una carta aggiunta da chi ha appena giocato non annulla la mossa del prossimo.
+    if (this.game.phase === 'play' && !(seq <= this.game.seq && seq >= (move?.t === 'add' ? this.game.seq : this.game.turnSeq ?? this.game.seq))) return;
     try {
       applyMove(this.game, seat, move);
     } catch (e) {
@@ -242,7 +243,7 @@ export class Host {
     this.autoTimer = setTimeout(() => {
       const move = this.member(this.seats[seat])?.auto && autoMove(g, seat);
       if (move && g === this.game) { applyMove(g, seat, move); this.changed(); }
-    }, AUTO_MS);
+    }, g.chain ? AUTO_MS * 3 : AUTO_MS); // lascia il tempo di aggiungere una carta uguale
   }
 
   snapshot(id) {

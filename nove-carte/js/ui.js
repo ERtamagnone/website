@@ -1,5 +1,5 @@
 // Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
-import { rank, suit, canSwap } from './engine.js';
+import { rank, suit } from './engine.js';
 import { animateTable, capture, confetti, dealTable, moveSelection, stopFx } from './fx.js';
 import { pointsFor } from './scores.js';
 
@@ -71,6 +71,7 @@ function news(v) {
   if (e.k === 'riskfail') return `${who} ${has} rischiato: esce ${cardName(e.cards[0])}, ${takes} tutto`;
   if (e.k === 'blindfail') return `${who}: la coperta era ${cardName(e.cards[0])}, ${takes} tutto`;
   const r = rank(e.cards[0]);
+  if (e.add) return `${who} ${mine ? 'peschi' : 'pesca'} e ${mine ? 'butti' : 'butta'} un altro ${NAME[r]}`;
   let text = e.from === 'deck' ? `${who} ${has} rischiato: ${cardName(e.cards[0])}, va bene!`
     : e.from === 'down' ? `${who} ${has} scoperto ${cardName(e.cards[0])}`
       : `${who} ${has} giocato ${e.cards.length > 1 ? e.cards.length + ' × ' : ''}${NAME[r]}`;
@@ -88,9 +89,8 @@ let swapHand = null;   // carta in mano scelta nello scambio
 let shownSeq = -1;     // ultima giocata già animata
 let shownView = null;  // stato già disegnato: se arriva lo stesso è solo una selezione
 let handScroll = 0;
-let lastTurnSeq = -1;    // per portare in vista chi è di turno, una volta per mossa
 
-export function resetTable() { picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); }
+export function resetTable() { picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); hideBanner(); }
 
 function seat(v, i, state, act) {
   const p = v.players[i];
@@ -99,16 +99,28 @@ function seat(v, i, state, act) {
   else if (!p.online && !p.auto && state.host && (v.phase === 'swap' ? !p.ready : v.turn === i)) {
     body = h('button.note.link', { type: 'button', onclick: () => act.auto(i) }, 'Sostituisci');
   } else {
-    const n = Math.max(p.up.length, 0);
-    let ups = 0;
-    // Le scoperte coprono le coperte: si mostrano prima le scoperte, poi i dorsi rimasti.
-    body = h('div.minis', {}, p.down.map((d) => (ups < n ? mini(p.up[ups++]) : h('span.mini', { class: d ? 'back' : 'none' }))));
+    body = h('div.minis', {}, p.down.map((d, s) => (p.up[s] != null ? mini(p.up[s]) : h('span.mini', { class: d ? 'back' : 'none' }))));
   }
-  const status = v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'assente' : p.place ? '' : String(p.hand);
+  const status = p.place ? '' : v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'off' : String(p.hand);
   return h('section.seat', {
     class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
     'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
-  }, h('header', {}, h('span.who', {}, p.name), h('span.count', { title: 'Carte in mano' }, status)), body);
+  }, h('span.who', {}, p.name), status && h('span.count', { title: 'Carte in mano' }, status), body);
+}
+
+// Avversari attorno al tavolo: quanti su ogni lato, quanti in alto.
+const SIDES = [0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3];
+function board(v, state, act) {
+  const n = v.players.length;
+  const order = Array.from({ length: n - 1 }, (_, k) => seat(v, (v.me + 1 + k) % n, state, act));
+  const side = SIDES[n - 1];
+  // Il turno gira in senso orario: sinistra dal basso, in alto, destra verso il basso.
+  const west = order.slice(0, side).reverse();
+  const north = order.slice(side, order.length - side);
+  const east = order.slice(order.length - side);
+  return h('div.board', { class: n <= 3 ? 'few' : n <= 5 ? 'some' : 'many' },
+    h('div.felt', { 'aria-hidden': 'true' }),
+    h('div.north', {}, north), h('div.side.west', {}, west), middle(v), h('div.side.east', {}, east));
 }
 
 function middle(v) {
@@ -123,8 +135,7 @@ function middle(v) {
   return h('div.middle', {},
     h('div.stacks', {},
       h('div.stackbox', {}, v.deck ? h('div.card.back.deck', { class: v.deck > 12 ? 'thick' : '' }) : h('div.slot.deck'), v.deck ? `Mazzo: ${v.deck}` : 'Mazzo finito'),
-      h('div.stackbox', {}, pile, v.pileCount ? `Sul tavolo: ${v.pileCount}` : 'Tavolo vuoto')),
-    h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Prima di iniziare: migliora le tue carte scoperte' : news(v)));
+      h('div.stackbox', {}, pile, v.pileCount ? `Sul tavolo: ${v.pileCount}` : 'Tavolo vuoto')));
 }
 
 function mySide(v, act, redraw) {
@@ -132,16 +143,16 @@ function mySide(v, act, redraw) {
   const swapping = v.phase === 'swap' && !me.ready;
   const legal = v.legal;
   picked = picked.filter((c) => legal.cards.includes(c) || legal.extra.includes(c));
+  const ups = me.up.filter((c) => c != null);
   if (!swapping || !me.up.includes(swapUp)) swapUp = null;
   if (!swapping || !v.hand.includes(swapHand)) swapHand = null;
 
   const toggle = (c) => {
     if (picked.includes(c)) picked = picked.filter((x) => x !== c);
     else picked = picked.length && rank(picked[0]) === rank(c) ? [...picked, c] : [c];
-    // Una scoperta si aggiunge solo insieme a una carta uguale della mano.
-    if (picked.length && !picked.some((x) => legal.cards.includes(x))) {
-      picked = legal.extra.includes(c) && picked.includes(c) ? [legal.cards.find((x) => rank(x) === rank(c)), ...picked] : [];
-    }
+    // Le scoperte si aggiungono solo buttando insieme tutta la mano.
+    if (legal.extra.includes(c) && picked.includes(c)) picked = [...new Set([...v.hand, ...picked])];
+    else if (!v.hand.every((x) => picked.includes(x))) picked = picked.filter((x) => !legal.extra.includes(x));
     redraw();
   };
   const trySwap = () => {
@@ -162,25 +173,23 @@ function mySide(v, act, redraw) {
   };
   const upProps = (c) => {
     if (!swapping) return playable(c, 'up');
-    const ok = swapHand !== null ? canSwap(c, swapHand) : v.hand.some((x) => canSwap(c, x));
-    return { cls: 'pick' + (swapUp === c ? ' on' : ok ? (swapHand !== null ? ' can' : '') : ' dim'), disabled: !ok, onclick: () => { swapUp = swapUp === c ? null : c; trySwap(); } };
+    return { cls: 'pick' + (swapUp === c ? ' on' : swapHand !== null ? ' can' : ''), onclick: () => { swapUp = swapUp === c ? null : c; trySwap(); } };
   };
   const handProps = (c) => {
+    if (legal.add.includes(c)) return { cls: 'pick join', onclick: () => act.play({ t: 'add' }) };
     if (!swapping) return playable(c, 'hand');
-    const ok = swapUp !== null ? canSwap(swapUp, c) : me.up.some((x) => canSwap(x, c));
-    return { cls: 'pick' + (swapHand === c ? ' on' : ok ? (swapUp !== null ? ' can' : '') : ' dim'), disabled: !ok, onclick: () => { swapHand = swapHand === c ? null : c; trySwap(); } };
+    return { cls: 'pick' + (swapHand === c ? ' on' : swapUp !== null ? ' can' : ''), onclick: () => { swapHand = swapHand === c ? null : c; trySwap(); } };
   };
 
-  let ups = 0;
   const bench = h('div.bench', {}, me.down.map((d, slot) => {
-    const c = me.up[ups++];
+    const c = me.up[slot];
     const blind = legal.slots.includes(slot);
     return h('div.spot', {},
       d ? h(blind ? 'button.card.back' : 'div.card.back', {
         class: blind ? 'can pick' : '', type: blind && 'button', 'aria-label': `Carta coperta ${slot + 1}`, role: blind ? undefined : 'img',
         onclick: blind ? () => act.play({ t: 'blind', slot }) : undefined,
       }) : h('div.slot'),
-      c !== undefined && card(c, { ...upProps(c), cls: 'up ' + upProps(c).cls }));
+      c != null && card(c, { ...upProps(c), cls: 'up ' + upProps(c).cls }));
   }));
 
   const groups = new Map();
@@ -190,7 +199,7 @@ function mySide(v, act, redraw) {
   }
   const hand = h('div.hand', { onscroll: (e) => { handScroll = e.currentTarget.scrollLeft; } },
     v.hand.length ? [...groups.values()].map((g) => h('div.group', {}, g.map((c) => card(c, handProps(c)))))
-      : h('p.empty-hand', {}, me.place ? `Hai finito le carte: sei ${ORD[me.place]}!` : me.up.length ? 'Mano finita: ora giochi le carte scoperte' : 'Ora giochi le carte coperte, alla cieca'));
+      : h('p.empty-hand', {}, me.place ? `Hai finito le carte: sei ${ORD[me.place]}!` : ups.length ? 'Mano finita: ora giochi le carte scoperte' : 'Ora giochi le carte coperte, alla cieca'));
 
   const myTurn = v.phase === 'play' && v.turn === v.me;
   let actions;
@@ -202,6 +211,8 @@ function mySide(v, act, redraw) {
   } else if (v.phase === 'swap') {
     const wait = v.players.filter((p) => !p.ready).map((p) => p.name);
     actions = h('p', {}, wait.length > 3 ? `Aspettiamo ${wait.length} giocatori` : `Aspettiamo ${wait.join(', ')}`);
+  } else if (legal.add.length) {
+    actions = h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'add' }) }, `Butta anche ${legal.add.length > 1 ? `i ${legal.add.length}` : 'il'} ${NAME[rank(legal.add[0])]} che hai pescato`);
   } else if (!myTurn) actions = h('p.muted', {}, v.phase === 'end' ? 'Partita finita' : `Tocca a ${v.players[v.turn].name}`);
   else if (legal.source === 'down') actions = h('p', {}, 'Tocca una delle tue carte coperte');
   else if (legal.take) {
@@ -210,15 +221,38 @@ function mySide(v, act, redraw) {
       legal.risk && h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'risk' }) }, 'Rischia dal mazzo'),
     ];
   } else {
-    actions = h('button.btn.main', { type: 'button', disabled: !picked.length, onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
-      picked.length ? `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}` : v.again ? 'Ancora tu: scegli una carta' : 'Tocca a te: scegli una carta');
+    actions = !picked.length ? h('p.prompt', {}, v.again ? 'Ancora tu: scegli una carta' : 'Tocca a te: scegli una carta') : h('button.btn.main', { type: 'button', onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
+      `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}`);
   }
-  const hint = swapping ? 'Tocca una scoperta e una tua carta migliore'
+  const hint = swapping ? 'Tocca una carta in mano e una scoperta per scambiarle'
+    : legal.add.length ? 'Fai presto: vale finché il prossimo non gioca'
     : myTurn && legal.take ? 'Non hai carte da giocare'
       : myTurn && legal.extra.length ? 'Puoi aggiungere anche le scoperte uguali' : null;
 
-  return [h('div.mine', { class: myTurn ? 'turn' : '' }, bench, hand, hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
+  return [h('div.mine', { class: myTurn ? 'turn' : '' }, hand, bench, hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
+
+/** Avvisa tutti quando qualcuno finisce la mano, le scoperte o tutte le carte. */
+let bannerTimer;
+function announce(root, v, e) {
+  if (!e.stage && !e.place) return;
+  const mine = e.p === v.me;
+  const who = mine ? 'Hai' : `${v.players[e.p].name} ha`;
+  const [title, text] = e.place ? [`${who} finito tutto!`, `${ORD[e.place]} posto`]
+    : e.stage === 'up' ? [`${who} finito la mano!`, 'Ora gioca le carte scoperte']
+      : [`${who} finito ${e.from === 'up' ? 'le scoperte' : 'la mano'}!`, 'Ora gioca le coperte, alla cieca'];
+  const banner = document.getElementById('banner');
+  const at = root.querySelector('.news').getBoundingClientRect();
+  banner.style.top = `${at.top + at.height / 2}px`;
+  banner.replaceChildren(h('span.trio', { class: e.stage === 'down' ? 'blind' : '', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
+    h('span', {}, h('b', {}, title), h('span', {}, mine && !e.place ? text.replace('gioca', 'giochi') : text)));
+  banner.classList.remove('show');
+  void banner.offsetWidth; // riparte anche se l'avviso precedente è ancora visibile
+  banner.classList.add('show');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(hideBanner, 2900);
+}
+export function hideBanner() { document.getElementById('banner').classList.remove('show'); }
 
 export function renderTable(root, state, act) {
   const v = state.view;
@@ -229,23 +263,15 @@ export function renderTable(root, state, act) {
   const event = last && last.n > shownSeq ? last : null;
   const dealing = arrived && !shownView && v.phase === 'swap' && !v.swapped && v.seq === 0;
   if (arrived) { shownView = v; shownSeq = last ? last.n : shownSeq; }
-  const n = v.players.length;
-  const order = Array.from({ length: n - 1 }, (_, k) => (v.me + 1 + k) % n);
-  const cols = n - 1 <= 4 ? Math.max(2, n - 1) : n - 1 <= 6 ? 3 : 4;
-  const othersScroll = root.querySelector('.others')?.scrollTop || 0;
   const [mine, hand] = mySide(v, act, redraw);
   root.replaceChildren(h('div.table', {},
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
       h('button.link', { type: 'button', onclick: act.rules }, 'Regole'),
       h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))),
-    h('div.others', { style: { '--cols': cols } }, order.map((i) => seat(v, i, state, act))),
-    middle(v), mine));
+    board(v, state, act),
+    h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Prima di iniziare puoi cambiare le tue scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
-  const others = root.querySelector('.others');
-  others.scrollTop = othersScroll;
-  const turn = others.querySelector('.turn');
-  if (turn && lastTurnSeq !== v.seq) others.scrollTop = turn.offsetTop - others.offsetTop - (others.clientHeight - turn.offsetHeight) / 2;
-  lastTurnSeq = v.seq;
+  if (arrived && event) announce(root, v, event);
   if (dealing) dealTable(root, card);
   else if (arrived) animateTable(root, before, v, event, card);
   else moveSelection(root, before);
@@ -355,15 +381,15 @@ export function rulesContent() {
     h('h2', {}, 'Come si gioca'),
     h('p', {}, 'Vince chi finisce per primo tutte le carte. Si continua fino al terzo posto.'),
     h('h3', {}, 'All’inizio'),
-    list('Ognuno ha 3 carte coperte, 3 scoperte e 3 in mano.', 'Prima di iniziare puoi sostituire le tue scoperte con carte migliori della mano. Le coperte non si toccano.'),
+    list('Ognuno ha 3 carte coperte, 3 scoperte e 3 in mano.', 'Prima di iniziare puoi scambiare le tue scoperte con quelle in mano, come preferisci. Le coperte non si toccano.'),
     h('h3', {}, 'Il tuo turno'),
-    list('Gioca una carta di valore uguale o superiore. L’ordine è 3, 4, 5, 6, 7, 8, 9, J, Q, K, A.', 'Puoi giocare insieme più carte dello stesso valore.', 'Finché c’è il mazzo, peschi da solo fino ad avere 3 carte in mano.'),
+    list('Gioca una carta di valore uguale o superiore. L’ordine è 3, 4, 5, 6, 7, 8, 9, J, Q, K, A.', 'Puoi giocare insieme più carte dello stesso valore.', 'Finché c’è il mazzo, peschi da solo fino ad avere 3 carte in mano.', 'Se peschi una carta uguale a quella che hai buttato, puoi buttare anche quella finché il prossimo non gioca.'),
     h('h3', {}, 'Se non hai carte da giocare'),
     list('Prendi tutte le carte dal tavolo.', 'Oppure rischia: giri una carta del mazzo. Se va bene è giocata, se no la prendi insieme a tutte le altre.'),
     h('h3', {}, 'Carte speciali, sempre giocabili'),
     list('10: elimina le carte sul tavolo, poi tocca al prossimo.', '2: azzera la scala e giochi subito un’altra carta qualsiasi.'),
     h('h3', {}, 'Il finale'),
-    list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finito il mazzo, a una carta della mano puoi aggiungere le tue scoperte dello stesso valore.'),
+    list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finché hai carte in mano non puoi giocare le scoperte, anche quando raccogli dal tavolo.', 'Se butti insieme tutte le ultime carte in mano, puoi aggiungere le scoperte dello stesso valore.'),
     h('h3', {}, 'Classifica generale'),
     list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.'),
   ];

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, canSwap, decksFor } from '../js/engine.js';
+import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, decksFor } from '../js/engine.js';
 
 const C = (r, s = 0, d = 0) => d * 52 + s * 13 + r - 2;
 const ranks = (a) => a.map(rank);
@@ -25,16 +25,15 @@ test('distribuzione e numero di mazzi', () => {
   assert.throws(() => createGame(Array(13).fill('x')));
 });
 
-test('scambio iniziale: solo carte migliori, annullabile, bloccato dopo Pronto', () => {
-  assert.ok(canSwap(C(3), C(4)) && canSwap(C(14), C(2)) && canSwap(C(14), C(10)));
-  assert.ok(!canSwap(C(5), C(4)) && !canSwap(C(5), C(5, 1)) && !canSwap(C(2), C(14)) && !canSwap(C(10), C(2)));
+test('scambio iniziale: qualsiasi carta, stesso posto, annullabile, bloccato dopo Pronto', () => {
   const g = createGame(['a', 'b']);
   const p = g.players[0];
   p.up = [C(3), C(4), C(5)]; p.hand = [C(13), C(14), C(3, 1)];
   p.dealt = { up: [...p.up], hand: [...p.hand] };
   applyMove(g, 0, { t: 'swap', up: C(3), hand: C(13) });
   assert.deepEqual(ranks(p.up), [13, 4, 5]);
-  assert.throws(() => applyMove(g, 0, { t: 'swap', up: C(4), hand: C(3, 1) }));
+  applyMove(g, 0, { t: 'swap', up: C(4), hand: C(3, 1) }); // anche una più bassa
+  assert.deepEqual(ranks(p.up), [13, 3, 5]);
   assert.throws(() => applyMove(g, 0, { t: 'swap', up: p.down[0], hand: C(14) }));
   applyMove(g, 0, { t: 'unswap' });
   assert.deepEqual(ranks(p.up), [3, 4, 5]);
@@ -113,7 +112,7 @@ test('rischio dal mazzo: riuscito, fallito, 2 e 10', () => {
 });
 
 test('ordine mano, scoperte, coperte', () => {
-  const g = table([{ hand: [C(5)], up: [C(6)], down: [C(3), C(14), null] }, { hand: [C(14, 1), C(2)] }]);
+  const g = table([{ hand: [C(5)], up: [null, C(6), null], down: [C(3), C(14), null] }, { hand: [C(14, 1), C(2)] }]);
   assert.equal(legalMoves(g, 0).source, 'hand');
   assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(6)] }));
   assert.throws(() => applyMove(g, 0, { t: 'blind', slot: 0 }));
@@ -129,18 +128,53 @@ test('ordine mano, scoperte, coperte', () => {
   assert.equal(legalMoves({ ...g, turn: 0 }, 0).source, 'hand');
 });
 
-test('finito il mazzo, le scoperte uguali si uniscono a quelle in mano', () => {
-  const mk = (deck = []) => table([{ hand: [C(5), C(9)], up: [C(5, 1), C(5, 2), C(13)] }, {}], { pile: [C(4)], deck });
-  let g = mk();
-  assert.deepEqual(legalMoves(g, 0).extra, [C(5, 1), C(5, 2)]);
-  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(5, 1)] }), /mano/);
-  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(13)] }));
-  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(9), C(5, 1)] }));
-  applyMove(g, 0, { t: 'play', cards: [C(5), C(5, 1), C(5, 2)] });
-  assert.deepEqual([ranks(g.players[0].hand), ranks(g.players[0].up), g.pile.length], [[9], [13], 4]);
-  g = mk([C(8)]); // con il mazzo ancora presente non si può
+test('scoperte solo a mano finita; le uguali si uniscono alle ultime carte in mano', () => {
+  const mk = (hand, deck = []) => table([{ hand, up: [C(5, 1), C(13), C(5, 2)] }, {}], { pile: [C(4)], deck });
+  let g = mk([C(5), C(9)]); // resta il 9: niente scoperte
   assert.deepEqual(legalMoves(g, 0).extra, []);
   assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(5), C(5, 1)] }));
+  g = mk([C(5), C(5, 3)]);
+  assert.deepEqual(legalMoves(g, 0).extra, [C(5, 1), C(5, 2)]);
+  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(5, 1)] }), /mano/);
+  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(5), C(5, 1)] }), /mano/);
+  applyMove(g, 0, { t: 'play', cards: [C(5), C(5, 3), C(5, 1), C(5, 2)] });
+  assert.deepEqual(g.players[0].up, [null, C(13), null]); // il re resta al suo posto
+  assert.deepEqual([g.players[0].hand.length, g.pile.length, g.log.at(-1).stage], [0, 5, 'up']);
+  g = mk([C(5)], [C(8)]); // con il mazzo ancora presente non si può
+  assert.deepEqual(legalMoves(g, 0).extra, []);
+});
+
+test('avviso quando finiscono mano e scoperte, anche dopo aver raccolto', () => {
+  const g = table([{ hand: [C(5)], up: [null, C(6), null] }, {}]);
+  applyMove(g, 0, { t: 'play', cards: [C(5)] });
+  assert.equal(g.log.at(-1).stage, 'up');
+  g.turn = 0;
+  applyMove(g, 0, { t: 'play', cards: [C(6)] });
+  assert.equal(g.log.at(-1).stage, 'down');
+  const h = table([{ hand: [C(3)], up: [C(6), null, null] }, {}], { pile: [C(9), C(13)] });
+  applyMove(h, 0, { t: 'take' });
+  h.turn = 0;
+  assert.throws(() => applyMove(h, 0, { t: 'play', cards: [C(6)] }));
+  applyMove(h, 0, { t: 'play', cards: [C(3)] });
+  assert.equal(h.log.at(-1).stage, undefined);
+});
+
+test('carta uguale appena pescata: si aggiunge finché il prossimo non gioca', () => {
+  const mk = () => table([{ hand: [C(5), C(8), C(9)] }, { hand: [C(6), C(7), C(12)] }, {}], { deck: [C(4), C(11), C(5, 2), C(5, 1)] });
+  let g = mk();
+  applyMove(g, 0, { t: 'play', cards: [C(5)] });
+  assert.deepEqual([legalMoves(g, 0).add, legalMoves(g, 1).add, g.turn], [[C(5, 1)], [], 1]);
+  const turnSeq = g.turnSeq;
+  applyMove(g, 0, { t: 'add' }); // pesca un altro 5 e può continuare
+  assert.deepEqual(legalMoves(g, 0).add, [C(5, 2)]);
+  applyMove(g, 0, { t: 'add' });
+  assert.deepEqual([g.pile.length, g.turn, g.turnSeq, legalMoves(g, 0).add.length, g.players[0].hand.length], [3, 1, turnSeq, 0, 3]);
+  assert.throws(() => applyMove(g, 0, { t: 'add' }));
+  g = mk();
+  applyMove(g, 0, { t: 'play', cards: [C(5)] });
+  assert.throws(() => applyMove(g, 1, { t: 'add' }));
+  applyMove(g, 1, { t: 'play', cards: [C(6)] });
+  assert.throws(() => applyMove(g, 0, { t: 'add' }), /tardi/);
 });
 
 test('chi chiude con un 2 passa il turno; classifica', () => {
@@ -197,7 +231,8 @@ test('partite casuali da 2 a 12 giocatori', () => {
           m = { t: 'play', cards: Math.random() < 0.5 ? same : [same[0]] };
         }
         applyMove(g, i, m);
-        const all = [...g.deck, ...g.pile, ...g.burned, ...g.players.flatMap((p) => [...p.hand, ...p.up, ...p.down.filter((c) => c !== null)])];
+        if (g.chain && Math.random() < 0.5) applyMove(g, g.chain.p, { t: 'add' });
+        const all = [...g.deck, ...g.pile, ...g.burned, ...g.players.flatMap((p) => [...p.hand, ...[...p.up, ...p.down].filter((c) => c !== null)])];
         assert.equal(all.length, total);
         if (moves % 25 === 0) assert.equal(new Set(all).size, total);
       }
