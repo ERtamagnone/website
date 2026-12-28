@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "Nove carte",
+  "short_name": "Nove carte",
+  "description": "Gioco di carte online da 2 a 12 giocatori.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d3338",
+  "theme_color": "#0d3338",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
