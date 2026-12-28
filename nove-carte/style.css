@@ -81,7 +81,8 @@ input::placeholder { color: #7fa0a1; }
 .podium li:first-child { font-size: clamp(28px, 8.5vw, 40px); border: 0; color: var(--mustard); }
 .podium li:first-child b { font-size: inherit; width: auto; }
 
-.waiting h2 { margin: auto 0; }
+.center { margin: auto 0; }
+.small { font-size: 13px; text-align: center; }
 
 /* ---------- Carte ---------- */
 .card {

@@ -250,11 +250,11 @@ export function renderHome(root, { name, code, install, act }) {
     h('button.link', { type: 'button', class: install ? '' : 'push', onclick: act.rules }, 'Come si gioca')));
 }
 
-export function renderWaiting(root, text, onCancel) {
-  root.replaceChildren(h('div.page.waiting', {}, h('h2', {}, text), h('button.btn', { type: 'button', onclick: onCancel }, 'Annulla')));
+export function renderWaiting(root, text, serverText, onCancel) {
+  root.replaceChildren(h('div.page.waiting', {}, h('div.stack.center', {}, h('h2', {}, text), h('p.muted', { id: 'servers' }, serverText)), h('button.btn', { type: 'button', onclick: onCancel }, 'Annulla')));
 }
 
-export function renderLobby(root, state, { url, act }) {
+export function renderLobby(root, state, { url, serverText, act }) {
   const { members, host, you, code } = state;
   const online = members.filter((m) => m.online).length;
   const qr = h('div.qr', { role: 'img', 'aria-label': 'Codice QR per entrare nella stanza' });
@@ -277,7 +277,8 @@ export function renderLobby(root, state, { url, act }) {
         h('p.muted', {}, online < 2 ? 'Serve almeno un altro giocatore.' : 'Durante la partita tieni l’app aperta: il tuo telefono fa da banco.'),
         h('button.btn.main', { type: 'button', disabled: online < 2, onclick: act.start }, 'Inizia la partita'),
       ] : h('p', {}, 'Aspettiamo che inizi chi ha creato la stanza.'),
-      h('button.link', { type: 'button', onclick: act.leave }, host ? 'Chiudi la stanza' : 'Esci dalla stanza'))));
+      h('button.link', { type: 'button', onclick: act.leave }, host ? 'Chiudi la stanza' : 'Esci dalla stanza'),
+      h('p.muted.small', { id: 'servers' }, serverText))));
   root.querySelector('.page').scrollTop = scroll;
 }
 
