@@ -1,5 +1,5 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner } from './ui.js';
 import { stopFx } from './fx.js';
 import { record, standings, clearScores } from './scores.js';
 
@@ -69,7 +69,7 @@ const events = {
     } else { clearTimeout(endTimer); lastCard = false; }
     state = s;
     draw();
-    const mine = s.stage === 'game' && s.view.phase === 'play' && s.view.turn === s.view.me;
+    const mine = s.stage === 'game' && s.view.phase === 'play' && (s.view.turn === s.view.me || s.view.legal.add.length > 0);
     if (mine && !wasMyTurn) navigator.vibrate?.(60);
     wasMyTurn = mine;
     keepAwake();
@@ -91,6 +91,7 @@ function end() {
   clearTimeout(endTimer);
   lastCard = false;
   stopFx();
+  hideBanner();
   serverText = CONNECTING;
   linkBox.hidden = true;
   wakeLock?.release?.().catch(() => {});
@@ -172,7 +173,7 @@ function draw() {
   if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
   else if (!state) return;
   else if (state.stage === 'lobby') { stopFx(); renderLobby(root, state, { url: roomUrl(), serverText, act }); }
-  else if (state.view.phase === 'end' && !lastCard) renderEnd(root, state, { rows: standings(), act });
+  else if (state.view.phase === 'end' && !lastCard) { hideBanner(); renderEnd(root, state, { rows: standings(), act }); }
   else renderTable(root, state, act);
 }
 
