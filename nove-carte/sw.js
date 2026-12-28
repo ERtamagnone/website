@@ -1,7 +1,7 @@
 // Prima la rete, così tutti hanno la stessa versione; la copia salvata serve se la rete manca o è lenta.
-const CACHE = 'nove-carte-v2';
+const CACHE = 'nove-carte-v3';
 const FILES = [
-  './', 'style.css', 'js/app.js', 'js/ui.js', 'js/net.js', 'js/relay.js', 'js/engine.js',
+  './', 'style.css', 'js/app.js', 'js/ui.js', 'js/net.js', 'js/relay.js', 'js/engine.js', 'js/fx.js', 'js/scores.js',
   'vendor/qrcode.js', 'vendor/bricolage.woff2',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];

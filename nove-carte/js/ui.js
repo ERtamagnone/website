@@ -1,5 +1,7 @@
 // Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
 import { rank, suit, canSwap } from './engine.js';
+import { animateTable, capture, confetti, dealTable, moveSelection, stopFx } from './fx.js';
+import { pointsFor } from './scores.js';
 
 /** Crea un elemento. I testi passano sempre da textContent, mai da HTML. */
 export function h(tag, props = {}, ...kids) {
@@ -21,33 +23,38 @@ const LABEL = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
 const NAME = { 2: 'Due', 3: 'Tre', 4: 'Quattro', 5: 'Cinque', 6: 'Sei', 7: 'Sette', 8: 'Otto', 9: 'Nove', 10: 'Dieci', 11: 'Jack', 12: 'Donna', 13: 'Re', 14: 'Asso' };
 const SUITS = ['cuori', 'quadri', 'fiori', 'picche'];
 const PATHS = [
-  'M12 21C5 15 2 11.6 2 7.7 2 4.7 4.3 2.5 7 2.500c2 0 3.9 1.1 5 3 1.1-1.9 3-3 5-3 2.7 0 5 2.2 5 5.2 0 3.9-3 7.3-10 13.300z',
-  'M12 1.5 20 12l-8 10.500L4 12z',
-  'M12 1.800a4.7 4.7 0 0 1 3.9 7.3 4.8 4.8 0 1 1-2.7 8.300c.2 2 .9 3.5 2.3 4.800h-7c1.4-1.3 2.1-2.8 2.3-4.800a4.8 4.8 0 1 1-2.7-8.300A4.7 4.7 0 0 1 12 1.800z',
-  'M12 1.500c6 5.3 9.5 8.8 9.5 12.500a4.7 4.7 0 0 1-8.3 3.100c.2 2 .9 3.6 2.3 5.100h-7c1.4-1.5 2.1-3.1 2.3-5.100A4.7 4.7 0 0 1 2.5 14c0-3.7 3.5-7.2 9.5-12.500z',
+  'M12 21C5 15 2 11.6 2 7.7 2 4.7 4.3 2.5 7 2.5c2 0 3.9 1.1 5 3 1.1-1.9 3-3 5-3 2.7 0 5 2.2 5 5.2 0 3.9-3 7.3-10 13.3z',
+  'M12 1.5 20 12l-8 10.5L4 12z',
+  'M12 1.8a4.7 4.7 0 0 1 3.9 7.3 4.8 4.8 0 1 1-2.7 8.3c.2 2 .9 3.5 2.3 4.8h-7c1.4-1.3 2.1-2.8 2.3-4.8a4.8 4.8 0 1 1-2.7-8.3A4.7 4.7 0 0 1 12 1.8z',
+  'M12 1.5c6 5.3 9.5 8.8 9.5 12.5a4.7 4.7 0 0 1-8.3 3.1c.2 2 .9 3.6 2.3 5.1h-7c1.4-1.5 2.1-3.1 2.3-5.1A4.7 4.7 0 0 1 2.5 14c0-3.7 3.5-7.2 9.5-12.5z',
 ];
-function suitIcon(c) {
+// Simboli delle carte speciali: fiamma per il 10, freccia che ricomincia per il 2.
+const POWER = {
+  10: 'M12.5 1.5c.8 4-1.3 5.6-3 7.7C7.8 11.2 6 13 6 16a6 6 0 0 0 12 .2c0-2.5-1.1-4.3-2.3-5.9-.3 1.5-.9 2.4-2 3 .6-4.3.1-8.6-1.2-11.8z',
+  2: 'M12 4a8 8 0 1 0 7.7 10.2l-2.9-.8A5 5 0 1 1 12 7c1.3 0 2.5.5 3.4 1.4L13 11h8V3l-2.5 2.4A8 8 0 0 0 12 4z',
+};
+function suitIcon(c, d = PATHS[suit(c)]) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', PATHS[suit(c)]);
+  path.setAttribute('d', d);
   svg.append(path);
   return svg;
 }
 const label = (c) => LABEL[rank(c)] || String(rank(c));
 export const cardName = (c) => `${NAME[rank(c)]} di ${SUITS[suit(c)]}`;
 const isRed = (c) => suit(c) < 2;
-const isSpecial = (c) => rank(c) === 2 || rank(c) === 10;
+const special = (c) => (rank(c) === 10 ? 'special fire' : rank(c) === 2 ? 'special wave' : '');
 
 export function card(c, { cls = '', onclick, disabled, style, pressed } = {}) {
   return h(onclick ? 'button.card' : 'div.card', {
-    class: [isRed(c) && 'red', isSpecial(c) && 'special', cls].filter(Boolean).join(' '),
+    class: [isRed(c) && 'red', special(c), cls].filter(Boolean).join(' '),
     'aria-label': cardName(c), role: onclick ? undefined : 'img', type: onclick && 'button',
     'aria-pressed': pressed === undefined ? undefined : String(pressed), disabled, onclick, style, 'data-card': c,
-  }, h('span.r', {}, label(c)), h('span.s2', {}, suitIcon(c)), h('span.s', {}, suitIcon(c)));
+  }, h('span.r', {}, label(c)), h('span.s2', {}, suitIcon(c)), h('span.s', {}, suitIcon(c, POWER[rank(c)])));
 }
-const mini = (c) => h('span.mini', { class: isRed(c) ? 'red' : '', role: 'img', 'aria-label': cardName(c) }, label(c), suitIcon(c));
+const mini = (c) => h('span.mini', { class: `${isRed(c) ? 'red' : ''} ${special(c)}`, 'data-card': c, role: 'img', 'aria-label': cardName(c) }, label(c), suitIcon(c));
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const cards = (n) => plural(n, 'carta', 'carte');
@@ -79,10 +86,11 @@ let picked = [];       // carte selezionate per giocare
 let swapUp = null;     // scoperta scelta nello scambio
 let swapHand = null;   // carta in mano scelta nello scambio
 let shownSeq = -1;     // ultima giocata già animata
+let shownView = null;  // stato già disegnato: se arriva lo stesso è solo una selezione
 let handScroll = 0;
 let lastTurnSeq = -1;    // per portare in vista chi è di turno, una volta per mossa
 
-export function resetTable() { picked = []; swapUp = swapHand = null; shownSeq = -1; handScroll = 0; }
+export function resetTable() { picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); }
 
 function seat(v, i, state, act) {
   const p = v.players[i];
@@ -99,25 +107,22 @@ function seat(v, i, state, act) {
   const status = v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'assente' : p.place ? '' : String(p.hand);
   return h('section.seat', {
     class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
-    'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
+    'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
   }, h('header', {}, h('span.who', {}, p.name), h('span.count', { title: 'Carte in mano' }, status)), body);
 }
 
 function middle(v) {
   const last = v.log[v.log.length - 1];
-  const fresh = last && last.n !== shownSeq;
-  if (last) shownSeq = last.n;
   // A tavolo vuoto restano visibili, sbiadite, le ultime carte girate o eliminate.
   const gone = !v.pile.length;
   const shown = gone ? (last?.cards || []).slice(-4) : v.pile;
-  const pile = h('div.pile', { class: [gone && 'gone', fresh && 'fresh'].filter(Boolean).join(' ') },
+  const pile = h('div.pile', { class: gone ? 'gone' : '' },
     shown.length ? shown.map((c, i) => card(c, {
-      cls: last?.cards.includes(c) ? 'new' : '',
       style: { '--i': i + (4 - shown.length) / 2, '--rot': `${((c * 7) % 9) - 4}deg` },
     })) : h('div.slot'));
   return h('div.middle', {},
     h('div.stacks', {},
-      h('div.stackbox', {}, v.deck ? h('div.card.back') : h('div.slot'), v.deck ? `Mazzo: ${v.deck}` : 'Mazzo finito'),
+      h('div.stackbox', {}, v.deck ? h('div.card.back.deck', { class: v.deck > 12 ? 'thick' : '' }) : h('div.slot.deck'), v.deck ? `Mazzo: ${v.deck}` : 'Mazzo finito'),
       h('div.stackbox', {}, pile, v.pileCount ? `Sul tavolo: ${v.pileCount}` : 'Tavolo vuoto')),
     h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Prima di iniziare: migliora le tue carte scoperte' : news(v)));
 }
@@ -126,13 +131,17 @@ function mySide(v, act, redraw) {
   const me = v.players[v.me];
   const swapping = v.phase === 'swap' && !me.ready;
   const legal = v.legal;
-  picked = picked.filter((c) => legal.cards.includes(c));
+  picked = picked.filter((c) => legal.cards.includes(c) || legal.extra.includes(c));
   if (!swapping || !me.up.includes(swapUp)) swapUp = null;
   if (!swapping || !v.hand.includes(swapHand)) swapHand = null;
 
   const toggle = (c) => {
     if (picked.includes(c)) picked = picked.filter((x) => x !== c);
     else picked = picked.length && rank(picked[0]) === rank(c) ? [...picked, c] : [c];
+    // Una scoperta si aggiunge solo insieme a una carta uguale della mano.
+    if (picked.length && !picked.some((x) => legal.cards.includes(x))) {
+      picked = legal.extra.includes(c) && picked.includes(c) ? [legal.cards.find((x) => rank(x) === rank(c)), ...picked] : [];
+    }
     redraw();
   };
   const trySwap = () => {
@@ -148,6 +157,7 @@ function mySide(v, act, redraw) {
       const ok = legal.cards.includes(c);
       return { cls: 'pick' + (picked.includes(c) ? ' on' : ok ? '' : ' dim'), onclick: () => toggle(c), disabled: !ok, pressed: picked.includes(c) };
     }
+    if (source === 'up' && legal.extra.includes(c)) return { cls: 'pick' + (picked.includes(c) ? ' on' : ' join'), onclick: () => toggle(c), pressed: picked.includes(c) };
     return { cls: legal.source === source ? 'pick dim' : 'pick' };
   };
   const upProps = (c) => {
@@ -204,7 +214,8 @@ function mySide(v, act, redraw) {
       picked.length ? `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}` : v.again ? 'Ancora tu: scegli una carta' : 'Tocca a te: scegli una carta');
   }
   const hint = swapping ? 'Tocca una scoperta e una tua carta migliore'
-    : myTurn && legal.take ? 'Non hai carte da giocare' : null;
+    : myTurn && legal.take ? 'Non hai carte da giocare'
+      : myTurn && legal.extra.length ? 'Puoi aggiungere anche le scoperte uguali' : null;
 
   return [h('div.mine', { class: myTurn ? 'turn' : '' }, bench, hand, hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
@@ -212,6 +223,12 @@ function mySide(v, act, redraw) {
 export function renderTable(root, state, act) {
   const v = state.view;
   const redraw = () => renderTable(root, state, act);
+  const arrived = v !== shownView;
+  const before = capture(root);
+  const last = v.log[v.log.length - 1];
+  const event = last && last.n > shownSeq ? last : null;
+  const dealing = arrived && !shownView && v.phase === 'swap' && !v.swapped && v.seq === 0;
+  if (arrived) { shownView = v; shownSeq = last ? last.n : shownSeq; }
   const n = v.players.length;
   const order = Array.from({ length: n - 1 }, (_, k) => (v.me + 1 + k) % n);
   const cols = n - 1 <= 4 ? Math.max(2, n - 1) : n - 1 <= 6 ? 3 : 4;
@@ -229,6 +246,9 @@ export function renderTable(root, state, act) {
   const turn = others.querySelector('.turn');
   if (turn && lastTurnSeq !== v.seq) others.scrollTop = turn.offsetTop - others.offsetTop - (others.clientHeight - turn.offsetHeight) / 2;
   lastTurnSeq = v.seq;
+  if (dealing) dealTable(root, card);
+  else if (arrived) animateTable(root, before, v, event, card);
+  else moveSelection(root, before);
 }
 
 /* ---------- Altre schermate ---------- */
@@ -247,7 +267,9 @@ export function renderHome(root, { name, code, install, act }) {
     h('label', {}, 'Il tuo nome', nameInput),
     h('div.stack', {}, code ? [join, create] : [create, join]),
     install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
-    h('button.link', { type: 'button', class: install ? '' : 'push', onclick: act.rules }, 'Come si gioca')));
+    h('div.row.links', { class: install ? '' : 'push' },
+      h('button.link', { type: 'button', onclick: act.rules }, 'Come si gioca'),
+      h('button.link', { type: 'button', onclick: act.scores }, 'Classifica generale'))));
 }
 
 export function renderWaiting(root, text, serverText, onCancel) {
@@ -282,18 +304,49 @@ export function renderLobby(root, state, { url, serverText, act }) {
   root.querySelector('.page').scrollTop = scroll;
 }
 
-export function renderEnd(root, state, act) {
+let celebrated = null; // partita già festeggiata: non si ripete a ogni aggiornamento
+
+/** rows: classifica generale. me: nomi della partita appena finita, con i punti guadagnati. */
+export function standingsTable(rows, gained = new Map()) {
+  if (!rows.length) return h('p.muted', {}, 'Ancora nessuna partita finita su questo telefono.');
+  return h('table.standings', {},
+    h('thead', {}, h('tr', {}, h('th', { scope: 'col', 'aria-label': 'Posizione' }), h('th', { scope: 'col' }, 'Nome'), h('th', { scope: 'col' }, 'Partite'), h('th', { scope: 'col' }, 'Vinte'), h('th', { scope: 'col' }, 'Punti'))),
+    h('tbody', {}, rows.map((r) => h('tr', { class: gained.has(r.key) ? 'here' : '' },
+      h('td', {}, r.pos), h('td', {}, r.name), h('td', {}, r.games), h('td', {}, r.wins),
+      h('td', {}, gained.get(r.key) > 0 && h('span.gain', {}, `+${gained.get(r.key)}`), h('b', {}, r.points))))));
+}
+
+export function renderEnd(root, state, { rows, act }) {
   const v = state.view;
-  const ranked = v.players.map((p, i) => ({ ...p, i })).filter((p) => p.place).sort((a, b) => a.place - b.place);
+  const n = v.players.length;
+  const by = (place) => v.players.find((p) => p.place === place);
   const others = v.players.filter((p) => !p.place).map((p) => p.name);
   const my = v.players[v.me].place;
-  root.replaceChildren(h('div.page', {},
-    h('h2', {}, my === 1 ? 'Hai vinto!' : my ? `Sei arrivato ${ORD[my]}` : 'Partita finita'),
-    h('ol.podium', {}, ranked.map((p) => h('li', {}, h('b', {}, ORD[p.place]), p.name))),
-    others.length > 0 && h('p.muted', {}, `Con carte ancora in mano: ${others.join(', ')}`),
-    h('div.stack.push', {},
+  const party = celebrated !== v.id;
+  celebrated = v.id;
+  const scroll = root.querySelector('.end')?.scrollTop || 0;
+  stopFx();
+  const step = (place) => {
+    const p = by(place);
+    return p && h('li.step', { class: `p${place}` + (p === v.players[v.me] ? ' me' : ''), value: place },
+      h('span.champ', {}, h('span.medal', { 'aria-hidden': 'true' }, place), h('span.name', {}, p.name)),
+      h('span.block', {}, h('span', {}, `+${pointsFor(place, n)}`)));
+  };
+  const gained = new Map(v.players.map((p) => [p.name.toLowerCase(), pointsFor(p.place, n)]));
+  root.replaceChildren(h('div.page.end', { class: party ? 'party' : '' },
+    h('h2', {}, my === 1 ? 'Hai vinto!' : `Vince ${by(1).name}!`),
+    my !== 1 && h('p.muted', {}, my ? `Sei arrivato ${ORD[my]}` : 'Stavolta niente podio. Rivincita?'),
+    h('ol.steps', {}, [2, 1, 3].map(step)),
+    others.length > 0 && h('p.muted', {}, `Fuori dal podio: ${others.join(', ')}`),
+    h('section.stack', {}, h('h3', {}, 'Classifica generale'), standingsTable(rows, gained)),
+    h('div.stack.push.dock', {},
       state.host ? h('button.btn.main', { type: 'button', onclick: act.again }, 'Nuova partita') : h('p', {}, 'Chi ha creato la stanza può iniziare una nuova partita.'),
       h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))));
+  root.querySelector('.end').scrollTop = scroll;
+  if (party) {
+    const r = root.querySelector('.p1 .medal').getBoundingClientRect();
+    confetti({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, 90, 760);
+  }
 }
 
 export function rulesContent() {
@@ -310,6 +363,8 @@ export function rulesContent() {
     h('h3', {}, 'Carte speciali, sempre giocabili'),
     list('10: elimina le carte sul tavolo, poi tocca al prossimo.', '2: azzera la scala e giochi subito un’altra carta qualsiasi.'),
     h('h3', {}, 'Il finale'),
-    list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.'),
+    list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finito il mazzo, a una carta della mano puoi aggiungere le tue scoperte dello stesso valore.'),
+    h('h3', {}, 'Classifica generale'),
+    list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.'),
   ];
 }
