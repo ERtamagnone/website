@@ -129,6 +129,20 @@ test('ordine mano, scoperte, coperte', () => {
   assert.equal(legalMoves({ ...g, turn: 0 }, 0).source, 'hand');
 });
 
+test('finito il mazzo, le scoperte uguali si uniscono a quelle in mano', () => {
+  const mk = (deck = []) => table([{ hand: [C(5), C(9)], up: [C(5, 1), C(5, 2), C(13)] }, {}], { pile: [C(4)], deck });
+  let g = mk();
+  assert.deepEqual(legalMoves(g, 0).extra, [C(5, 1), C(5, 2)]);
+  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(5, 1)] }), /mano/);
+  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(13)] }));
+  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(9), C(5, 1)] }));
+  applyMove(g, 0, { t: 'play', cards: [C(5), C(5, 1), C(5, 2)] });
+  assert.deepEqual([ranks(g.players[0].hand), ranks(g.players[0].up), g.pile.length], [[9], [13], 4]);
+  g = mk([C(8)]); // con il mazzo ancora presente non si può
+  assert.deepEqual(legalMoves(g, 0).extra, []);
+  assert.throws(() => applyMove(g, 0, { t: 'play', cards: [C(5), C(5, 1)] }));
+});
+
 test('chi chiude con un 2 passa il turno; classifica', () => {
   const g = table([{ hand: [C(2)], down: [null, null, null] }, {}, {}, {}, {}]);
   applyMove(g, 0, { t: 'play', cards: [C(2)] });
@@ -179,7 +193,7 @@ test('partite casuali da 2 a 12 giocatori', () => {
         else if (l.take) m = { t: l.risk && Math.random() < 0.5 ? 'risk' : 'take' };
         else {
           const r = rank(pick(l.cards));
-          const same = l.cards.filter((c) => rank(c) === r);
+          const same = [...l.cards, ...l.extra].filter((c) => rank(c) === r);
           m = { t: 'play', cards: Math.random() < 0.5 ? same : [same[0]] };
         }
         applyMove(g, i, m);

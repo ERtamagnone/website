@@ -38,6 +38,7 @@ export function createGame(names, rnd = randomInt) {
     return { name, down, up, hand, dealt: { up: [...up], hand: [...hand] }, ready: false, place: 0 };
   });
   return {
+    id: Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''),
     phase: 'swap', players, deck, pile: [], burned: [],
     turn: rnd(n), again: false, placed: 0, seq: 0, log: [],
   };
@@ -58,7 +59,7 @@ export function sourceOf(p) {
 }
 
 export function legalMoves(g, i) {
-  const none = { source: null, cards: [], take: false, risk: false, slots: [] };
+  const none = { source: null, cards: [], extra: [], take: false, risk: false, slots: [] };
   if (g.phase !== 'play' || g.turn !== i) return none;
   const p = g.players[i];
   const source = sourceOf(p);
@@ -67,7 +68,9 @@ export function legalMoves(g, i) {
   }
   const cards = p[source].filter((c) => fits(g, c));
   const stuck = cards.length === 0;
-  return { source, cards, take: stuck, risk: stuck && g.deck.length > 0, slots: [] };
+  // Finito il mazzo, le scoperte uguali a una carta giocabile della mano si possono aggiungere.
+  const extra = source === 'hand' && !g.deck.length ? p.up.filter((u) => cards.some((c) => rank(c) === rank(u))) : [];
+  return { source, cards, extra, take: stuck, risk: stuck && g.deck.length > 0, slots: [] };
 }
 
 function addLog(g, entry) {
@@ -76,7 +79,9 @@ function addLog(g, entry) {
 }
 
 function refill(g, p) {
+  const before = p.hand.length;
   while (p.hand.length < 3 && g.deck.length) p.hand.push(g.deck.pop());
+  return p.hand.length - before;
 }
 
 function nextTurn(g) {
@@ -85,15 +90,15 @@ function nextTurn(g) {
 }
 
 /** Mette sul tavolo carte già tolte al giocatore e applica gli effetti. */
-function putDown(g, i, cards, from) {
+function putDown(g, i, cards, from, slot) {
   const p = g.players[i];
   const r = rank(cards[0]);
   g.pile.push(...cards);
   if (r === 10) g.burned.push(...g.pile.splice(0));
-  refill(g, p);
+  const drew = refill(g, p);
   const done = !p.hand.length && !p.up.length && p.down.every((c) => c === null);
   if (done) p.place = ++g.placed;
-  addLog(g, { k: 'play', p: i, cards, from, place: p.place });
+  addLog(g, { k: 'play', p: i, cards, from, slot, drew, reset: r === 2, place: p.place });
 
   const n = g.players.length;
   if (done && g.placed >= Math.min(3, n - 1)) {
@@ -105,10 +110,10 @@ function putDown(g, i, cards, from) {
   else nextTurn(g);
 }
 
-function takePile(g, i, extra, kind) {
+function takePile(g, i, extra, kind, slot) {
   const count = g.pile.length;
   g.players[i].hand.push(...g.pile.splice(0), ...extra);
-  addLog(g, { k: kind, p: i, cards: extra, count });
+  addLog(g, { k: kind, p: i, cards: extra, count, slot });
   nextTurn(g);
 }
 
@@ -148,18 +153,20 @@ export function applyMove(g, i, move) {
   if (move.t === 'play') {
     const cards = move.cards;
     if (!Array.isArray(cards) || !cards.length || new Set(cards).size !== cards.length) fail('Scegli almeno una carta.');
-    if (!cards.every((c) => legal.cards.includes(c))) fail('Non puoi giocare questa carta.');
+    if (!cards.every((c) => legal.cards.includes(c) || legal.extra.includes(c))) fail('Non puoi giocare questa carta.');
     if (!cards.every((c) => rank(c) === rank(cards[0]))) fail('Le carte devono avere lo stesso valore.');
+    if (!cards.some((c) => legal.cards.includes(c))) fail('Aggiungi almeno una carta della mano.');
     g.seq++;
     p[legal.source] = p[legal.source].filter((c) => !cards.includes(c));
+    if (legal.extra.length) p.up = p.up.filter((c) => !cards.includes(c));
     putDown(g, i, [...cards], legal.source);
   } else if (move.t === 'blind') {
     if (!legal.slots.includes(move.slot)) fail('Scegli una delle tue carte coperte.');
     g.seq++;
     const card = p.down[move.slot];
     p.down[move.slot] = null;
-    if (fits(g, card)) putDown(g, i, [card], 'down');
-    else takePile(g, i, [card], 'blindfail');
+    if (fits(g, card)) putDown(g, i, [card], 'down', move.slot);
+    else takePile(g, i, [card], 'blindfail', move.slot);
   } else if (move.t === 'take') {
     if (!legal.take) fail('Hai una carta da giocare.');
     g.seq++;
@@ -182,14 +189,14 @@ export function autoMove(g, i) {
   if (legal.source === 'down') return { t: 'blind', slot: legal.slots[0] };
   if (legal.take) return { t: 'take' };
   const low = legal.cards.reduce((a, b) => (swapValue(b) < swapValue(a) ? b : a));
-  return { t: 'play', cards: legal.cards.filter((c) => rank(c) === rank(low)) };
+  return { t: 'play', cards: [...legal.cards, ...legal.extra].filter((c) => rank(c) === rank(low)) };
 }
 
 /** Ciò che il giocatore i può vedere: mai le mani altrui, le coperte o il mazzo. */
 export function viewFor(g, i) {
   const me = g.players[i];
   return {
-    me: i, phase: g.phase, seq: g.seq, turn: g.turn, again: g.again,
+    id: g.id, me: i, phase: g.phase, seq: g.seq, turn: g.turn, again: g.again,
     deck: g.deck.length, pileCount: g.pile.length, pile: g.pile.slice(-4),
     hand: [...me.hand], swapped: !!me.dealt && me.dealt.up.some((c) => !me.up.includes(c)),
     legal: legalMoves(g, i), log: g.log.slice(-4),

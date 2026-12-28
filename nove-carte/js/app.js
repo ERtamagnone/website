@@ -1,5 +1,7 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable } from './ui.js';
+import { stopFx } from './fx.js';
+import { record, standings, clearScores } from './scores.js';
 
 const root = document.getElementById('app');
 const dialog = document.getElementById('dialog');
@@ -12,6 +14,8 @@ let state = null;
 let installEvent = null;
 let wakeLock = null;
 let wasMyTurn = false;
+let lastCard = false; // l'ultima giocata è ancora in mostra
+let endTimer;
 const CONNECTING = 'Mi collego ai server…';
 let serverText = CONNECTING; // mostrato in attesa: aiuta a capire cosa non va
 
@@ -58,6 +62,11 @@ const events = {
   state(s) {
     const started = s.stage === 'game' && state?.stage !== 'game';
     if (started) resetTable();
+    if (s.stage === 'game' && s.view.phase === 'end') {
+      record(s.view);
+      // Prima si vede l'ultima carta sul tavolo, poi la premiazione.
+      if (state?.stage === 'game' && state.view.phase === 'play') { lastCard = true; endTimer = setTimeout(() => { lastCard = false; draw(); }, 1500); }
+    } else { clearTimeout(endTimer); lastCard = false; }
     state = s;
     draw();
     const mine = s.stage === 'game' && s.view.phase === 'play' && s.view.turn === s.view.me;
@@ -79,6 +88,9 @@ function end() {
   session?.close?.();
   session = null;
   state = null;
+  clearTimeout(endTimer);
+  lastCard = false;
+  stopFx();
   serverText = CONNECTING;
   linkBox.hidden = true;
   wakeLock?.release?.().catch(() => {});
@@ -115,6 +127,13 @@ const act = {
   kick(id) { session.kick(id); },
   again() { session.backToLobby(); },
   rules,
+  scores() {
+    const rows = standings();
+    openDialog([h('h2', {}, 'Classifica generale'), standingsTable(rows)], [['Chiudi', 'main'], ...(rows.length ? [['Azzera', '', act.clearScores]] : [])]);
+  },
+  clearScores() {
+    openDialog([h('h2', {}, 'Azzerare la classifica?'), h('p', {}, 'Si cancellano i risultati salvati su questo telefono. Non si può annullare.')], [['Azzera', 'danger', clearScores], ['Annulla', '']]);
+  },
   leave() {
     const text = state.host ? 'Se esci la stanza si chiude per tutti.' : state.stage === 'game' && state.view.phase !== 'end' ? 'Il telefono giocherà da solo al tuo posto.' : 'Potrai rientrare con lo stesso codice.';
     openDialog([h('h2', {}, 'Vuoi uscire?'), h('p', {}, text)], [['Esci', 'danger', end], ['Resta', '']]);
@@ -152,8 +171,8 @@ const hashCode = () => { const c = cleanCode(location.hash); return c.length ===
 function draw() {
   if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
   else if (!state) return;
-  else if (state.stage === 'lobby') renderLobby(root, state, { url: roomUrl(), serverText, act });
-  else if (state.view.phase === 'end') renderEnd(root, state, act);
+  else if (state.stage === 'lobby') { stopFx(); renderLobby(root, state, { url: roomUrl(), serverText, act }); }
+  else if (state.view.phase === 'end' && !lastCard) renderEnd(root, state, { rows: standings(), act });
   else renderTable(root, state, act);
 }
 

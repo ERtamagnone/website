@@ -3,7 +3,7 @@
 import { createGame, applyMove, autoMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS } from './engine.js';
 import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor } from './relay.js';
 
-const VERSION = 2; // da aumentare se cambiano i messaggi o le regole
+const VERSION = 3; // da aumentare se cambiano i messaggi o le regole
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // senza I e O, facili da confondere
 const PING_MS = 4000;
 const DEAD_MS = 13000;
