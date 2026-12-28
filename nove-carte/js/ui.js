@@ -1,0 +1,314 @@
+// Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
+import { rank, suit, canSwap } from './engine.js';
+
+/** Crea un elemento. I testi passano sempre da textContent, mai da HTML. */
+export function h(tag, props = {}, ...kids) {
+  const [name, ...classes] = tag.split('.');
+  const el = document.createElement(name || 'div');
+  el.className = classes.join(' ');
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className += ' ' + v;
+    else if (k === 'style') for (const [p, x] of Object.entries(v)) el.style.setProperty(p, x);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+  return el;
+}
+
+const LABEL = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
+const NAME = { 2: 'Due', 3: 'Tre', 4: 'Quattro', 5: 'Cinque', 6: 'Sei', 7: 'Sette', 8: 'Otto', 9: 'Nove', 10: 'Dieci', 11: 'Jack', 12: 'Donna', 13: 'Re', 14: 'Asso' };
+const SUITS = ['cuori', 'quadri', 'fiori', 'picche'];
+const PATHS = [
+  'M12 21C5 15 2 11.6 2 7.7 2 4.7 4.3 2.5 7 2.500c2 0 3.9 1.1 5 3 1.1-1.9 3-3 5-3 2.7 0 5 2.2 5 5.2 0 3.9-3 7.3-10 13.300z',
+  'M12 1.5 20 12l-8 10.500L4 12z',
+  'M12 1.800a4.7 4.7 0 0 1 3.9 7.3 4.8 4.8 0 1 1-2.7 8.300c.2 2 .9 3.5 2.3 4.800h-7c1.4-1.3 2.1-2.8 2.3-4.800a4.8 4.8 0 1 1-2.7-8.300A4.7 4.7 0 0 1 12 1.800z',
+  'M12 1.500c6 5.3 9.5 8.8 9.5 12.500a4.7 4.7 0 0 1-8.3 3.100c.2 2 .9 3.6 2.3 5.100h-7c1.4-1.5 2.1-3.1 2.3-5.100A4.7 4.7 0 0 1 2.5 14c0-3.7 3.5-7.2 9.5-12.500z',
+];
+function suitIcon(c) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', PATHS[suit(c)]);
+  svg.append(path);
+  return svg;
+}
+const label = (c) => LABEL[rank(c)] || String(rank(c));
+export const cardName = (c) => `${NAME[rank(c)]} di ${SUITS[suit(c)]}`;
+const isRed = (c) => suit(c) < 2;
+const isSpecial = (c) => rank(c) === 2 || rank(c) === 10;
+
+export function card(c, { cls = '', onclick, disabled, style, pressed } = {}) {
+  return h(onclick ? 'button.card' : 'div.card', {
+    class: [isRed(c) && 'red', isSpecial(c) && 'special', cls].filter(Boolean).join(' '),
+    'aria-label': cardName(c), role: onclick ? undefined : 'img', type: onclick && 'button',
+    'aria-pressed': pressed === undefined ? undefined : String(pressed), disabled, onclick, style, 'data-card': c,
+  }, h('span.r', {}, label(c)), h('span.s2', {}, suitIcon(c)), h('span.s', {}, suitIcon(c)));
+}
+const mini = (c) => h('span.mini', { class: isRed(c) ? 'red' : '', role: 'img', 'aria-label': cardName(c) }, label(c), suitIcon(c));
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const cards = (n) => plural(n, 'carta', 'carte');
+const ORD = ['', '1°', '2°', '3°'];
+
+function news(v) {
+  const e = v.log[v.log.length - 1];
+  if (!e) return 'Si comincia!';
+  const mine = e.p === v.me;
+  const who = mine ? 'Tu' : v.players[e.p].name;
+  const has = mine ? 'hai' : 'ha';
+  const takes = mine ? 'prendi' : 'prende';
+  if (e.k === 'take') return `${who} ${takes} ${cards(e.count)} dal tavolo`;
+  if (e.k === 'riskfail') return `${who} ${has} rischiato: esce ${cardName(e.cards[0])}, ${takes} tutto`;
+  if (e.k === 'blindfail') return `${who}: la coperta era ${cardName(e.cards[0])}, ${takes} tutto`;
+  const r = rank(e.cards[0]);
+  let text = e.from === 'deck' ? `${who} ${has} rischiato: ${cardName(e.cards[0])}, va bene!`
+    : e.from === 'down' ? `${who} ${has} scoperto ${cardName(e.cards[0])}`
+      : `${who} ${has} giocato ${e.cards.length > 1 ? e.cards.length + ' × ' : ''}${NAME[r]}`;
+  if (e.place) return `${text} e finisce ${ORD[e.place]}!`;
+  if (r === 10) text += '. Carte eliminate';
+  if (r === 2) text += '. Scala azzerata';
+  return text;
+}
+
+/* ---------- Tavolo ---------- */
+
+let picked = [];       // carte selezionate per giocare
+let swapUp = null;     // scoperta scelta nello scambio
+let swapHand = null;   // carta in mano scelta nello scambio
+let shownSeq = -1;     // ultima giocata già animata
+let handScroll = 0;
+let lastTurnSeq = -1;    // per portare in vista chi è di turno, una volta per mossa
+
+export function resetTable() { picked = []; swapUp = swapHand = null; shownSeq = -1; handScroll = 0; }
+
+function seat(v, i, state, act) {
+  const p = v.players[i];
+  let body;
+  if (p.place) body = h('div.note', {}, `Finito ${ORD[p.place]}`);
+  else if (!p.online && !p.auto && state.host && (v.phase === 'swap' ? !p.ready : v.turn === i)) {
+    body = h('button.note.link', { type: 'button', onclick: () => act.auto(i) }, 'Sostituisci');
+  } else {
+    const n = Math.max(p.up.length, 0);
+    let ups = 0;
+    // Le scoperte coprono le coperte: si mostrano prima le scoperte, poi i dorsi rimasti.
+    body = h('div.minis', {}, p.down.map((d) => (ups < n ? mini(p.up[ups++]) : h('span.mini', { class: d ? 'back' : 'none' }))));
+  }
+  const status = v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'assente' : p.place ? '' : String(p.hand);
+  return h('section.seat', {
+    class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
+    'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
+  }, h('header', {}, h('span.who', {}, p.name), h('span.count', { title: 'Carte in mano' }, status)), body);
+}
+
+function middle(v) {
+  const last = v.log[v.log.length - 1];
+  const fresh = last && last.n !== shownSeq;
+  if (last) shownSeq = last.n;
+  // A tavolo vuoto restano visibili, sbiadite, le ultime carte girate o eliminate.
+  const gone = !v.pile.length;
+  const shown = gone ? (last?.cards || []).slice(-4) : v.pile;
+  const pile = h('div.pile', { class: [gone && 'gone', fresh && 'fresh'].filter(Boolean).join(' ') },
+    shown.length ? shown.map((c, i) => card(c, {
+      cls: last?.cards.includes(c) ? 'new' : '',
+      style: { '--i': i + (4 - shown.length) / 2, '--rot': `${((c * 7) % 9) - 4}deg` },
+    })) : h('div.slot'));
+  return h('div.middle', {},
+    h('div.stacks', {},
+      h('div.stackbox', {}, v.deck ? h('div.card.back') : h('div.slot'), v.deck ? `Mazzo: ${v.deck}` : 'Mazzo finito'),
+      h('div.stackbox', {}, pile, v.pileCount ? `Sul tavolo: ${v.pileCount}` : 'Tavolo vuoto')),
+    h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Prima di iniziare: migliora le tue carte scoperte' : news(v)));
+}
+
+function mySide(v, act, redraw) {
+  const me = v.players[v.me];
+  const swapping = v.phase === 'swap' && !me.ready;
+  const legal = v.legal;
+  picked = picked.filter((c) => legal.cards.includes(c));
+  if (!swapping || !me.up.includes(swapUp)) swapUp = null;
+  if (!swapping || !v.hand.includes(swapHand)) swapHand = null;
+
+  const toggle = (c) => {
+    if (picked.includes(c)) picked = picked.filter((x) => x !== c);
+    else picked = picked.length && rank(picked[0]) === rank(c) ? [...picked, c] : [c];
+    redraw();
+  };
+  const trySwap = () => {
+    if (swapUp !== null && swapHand !== null) {
+      const move = { t: 'swap', up: swapUp, hand: swapHand };
+      swapUp = swapHand = null;
+      redraw(); // prima della mossa: act.play può già disegnare lo stato nuovo
+      act.play(move);
+    } else redraw();
+  };
+  const playable = (c, source) => {
+    if (legal.source === source && legal.cards.length) {
+      const ok = legal.cards.includes(c);
+      return { cls: 'pick' + (picked.includes(c) ? ' on' : ok ? '' : ' dim'), onclick: () => toggle(c), disabled: !ok, pressed: picked.includes(c) };
+    }
+    return { cls: legal.source === source ? 'pick dim' : 'pick' };
+  };
+  const upProps = (c) => {
+    if (!swapping) return playable(c, 'up');
+    const ok = swapHand !== null ? canSwap(c, swapHand) : v.hand.some((x) => canSwap(c, x));
+    return { cls: 'pick' + (swapUp === c ? ' on' : ok ? (swapHand !== null ? ' can' : '') : ' dim'), disabled: !ok, onclick: () => { swapUp = swapUp === c ? null : c; trySwap(); } };
+  };
+  const handProps = (c) => {
+    if (!swapping) return playable(c, 'hand');
+    const ok = swapUp !== null ? canSwap(swapUp, c) : me.up.some((x) => canSwap(x, c));
+    return { cls: 'pick' + (swapHand === c ? ' on' : ok ? (swapUp !== null ? ' can' : '') : ' dim'), disabled: !ok, onclick: () => { swapHand = swapHand === c ? null : c; trySwap(); } };
+  };
+
+  let ups = 0;
+  const bench = h('div.bench', {}, me.down.map((d, slot) => {
+    const c = me.up[ups++];
+    const blind = legal.slots.includes(slot);
+    return h('div.spot', {},
+      d ? h(blind ? 'button.card.back' : 'div.card.back', {
+        class: blind ? 'can pick' : '', type: blind && 'button', 'aria-label': `Carta coperta ${slot + 1}`, role: blind ? undefined : 'img',
+        onclick: blind ? () => act.play({ t: 'blind', slot }) : undefined,
+      }) : h('div.slot'),
+      c !== undefined && card(c, { ...upProps(c), cls: 'up ' + upProps(c).cls }));
+  }));
+
+  const groups = new Map();
+  for (const c of [...v.hand].sort((a, b) => rank(a) - rank(b) || a - b)) {
+    if (!groups.has(rank(c))) groups.set(rank(c), []);
+    groups.get(rank(c)).push(c);
+  }
+  const hand = h('div.hand', { onscroll: (e) => { handScroll = e.currentTarget.scrollLeft; } },
+    v.hand.length ? [...groups.values()].map((g) => h('div.group', {}, g.map((c) => card(c, handProps(c)))))
+      : h('p.empty-hand', {}, me.place ? `Hai finito le carte: sei ${ORD[me.place]}!` : me.up.length ? 'Mano finita: ora giochi le carte scoperte' : 'Ora giochi le carte coperte, alla cieca'));
+
+  const myTurn = v.phase === 'play' && v.turn === v.me;
+  let actions;
+  if (swapping) {
+    actions = [
+      v.swapped && h('button.btn', { type: 'button', onclick: () => act.play({ t: 'unswap' }) }, 'Annulla scambi'),
+      h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'ready' }) }, 'Pronto'),
+    ];
+  } else if (v.phase === 'swap') {
+    const wait = v.players.filter((p) => !p.ready).map((p) => p.name);
+    actions = h('p', {}, wait.length > 3 ? `Aspettiamo ${wait.length} giocatori` : `Aspettiamo ${wait.join(', ')}`);
+  } else if (!myTurn) actions = h('p.muted', {}, v.phase === 'end' ? 'Partita finita' : `Tocca a ${v.players[v.turn].name}`);
+  else if (legal.source === 'down') actions = h('p', {}, 'Tocca una delle tue carte coperte');
+  else if (legal.take) {
+    actions = [
+      h('button.btn', { type: 'button', onclick: () => act.play({ t: 'take' }) }, `Prendi le carte (${v.pileCount})`),
+      legal.risk && h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'risk' }) }, 'Rischia dal mazzo'),
+    ];
+  } else {
+    actions = h('button.btn.main', { type: 'button', disabled: !picked.length, onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
+      picked.length ? `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}` : v.again ? 'Ancora tu: scegli una carta' : 'Tocca a te: scegli una carta');
+  }
+  const hint = swapping ? 'Tocca una scoperta e una tua carta migliore'
+    : myTurn && legal.take ? 'Non hai carte da giocare' : null;
+
+  return [h('div.mine', { class: myTurn ? 'turn' : '' }, bench, hand, hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
+}
+
+export function renderTable(root, state, act) {
+  const v = state.view;
+  const redraw = () => renderTable(root, state, act);
+  const n = v.players.length;
+  const order = Array.from({ length: n - 1 }, (_, k) => (v.me + 1 + k) % n);
+  const cols = n - 1 <= 4 ? Math.max(2, n - 1) : n - 1 <= 6 ? 3 : 4;
+  const othersScroll = root.querySelector('.others')?.scrollTop || 0;
+  const [mine, hand] = mySide(v, act, redraw);
+  root.replaceChildren(h('div.table', {},
+    h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
+      h('button.link', { type: 'button', onclick: act.rules }, 'Regole'),
+      h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))),
+    h('div.others', { style: { '--cols': cols } }, order.map((i) => seat(v, i, state, act))),
+    middle(v), mine));
+  hand.scrollLeft = handScroll;
+  const others = root.querySelector('.others');
+  others.scrollTop = othersScroll;
+  const turn = others.querySelector('.turn');
+  if (turn && lastTurnSeq !== v.seq) others.scrollTop = turn.offsetTop - others.offsetTop - (others.clientHeight - turn.offsetHeight) / 2;
+  lastTurnSeq = v.seq;
+}
+
+/* ---------- Altre schermate ---------- */
+
+const C = (r, s) => s * 13 + r - 2;
+
+export function renderHome(root, { name, code, install, act }) {
+  const nameInput = h('input', { value: name, maxlength: 14, autocomplete: 'nickname', autocapitalize: 'words', placeholder: 'Come ti chiami?', enterkeyhint: 'done', id: 'name' });
+  const codeInput = h('input.code-input', { value: code, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', placeholder: 'Codice', enterkeyhint: 'go', 'aria-label': 'Codice stanza', id: 'code' });
+  const join = h('form.stack', { onsubmit: (e) => { e.preventDefault(); act.join(nameInput.value, codeInput.value); } },
+    h('div.row', {}, codeInput, h('button.btn', { type: 'submit', class: code ? 'main' : '' }, 'Entra')));
+  const create = h('button.btn', { type: 'button', class: code ? '' : 'main', onclick: () => act.create(nameInput.value) }, 'Crea una stanza');
+  root.replaceChildren(h('div.page', {},
+    h('div.fan', { 'aria-hidden': 'true' }, [C(9, 3), C(2, 0), C(13, 2), C(10, 1), C(14, 3)].map((c, i) => card(c, { style: { transform: `rotate(${(i - 2) * 5}deg)` } }))),
+    h('div.stack', {}, h('h1', {}, 'Nove carte'), h('p.muted', {}, 'Da 2 a 12 giocatori, ognuno col proprio telefono.')),
+    h('label', {}, 'Il tuo nome', nameInput),
+    h('div.stack', {}, code ? [join, create] : [create, join]),
+    install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
+    h('button.link', { type: 'button', class: install ? '' : 'push', onclick: act.rules }, 'Come si gioca')));
+}
+
+export function renderWaiting(root, text, onCancel) {
+  root.replaceChildren(h('div.page.waiting', {}, h('h2', {}, text), h('button.btn', { type: 'button', onclick: onCancel }, 'Annulla')));
+}
+
+export function renderLobby(root, state, { url, act }) {
+  const { members, host, you, code } = state;
+  const online = members.filter((m) => m.online).length;
+  const qr = h('div.qr', { role: 'img', 'aria-label': 'Codice QR per entrare nella stanza' });
+  try {
+    const q = window.qrcode(0, 'M');
+    q.addData(url);
+    q.make();
+    qr.innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); // solo rettangoli generati dalla libreria
+  } catch { qr.hidden = true; }
+  const scroll = root.querySelector('.page')?.scrollTop || 0;
+  root.replaceChildren(h('div.page', {},
+    h('div.invite', {}, qr, h('div', {}, h('p.muted', {}, 'Codice stanza'), h('p.room-code', { id: 'room-code' }, code))),
+    h('button.btn', { type: 'button', onclick: act.share }, 'Invita gli amici'),
+    h('div', {}, h('p.muted', {}, plural(members.length, 'giocatore', 'giocatori') + ' su 12'),
+      h('ul.people', {}, members.map((m) => h('li', { class: m.online ? '' : 'off' }, m.name,
+        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', !m.online && 'scollegato'].filter(Boolean).join(', ')),
+        host && m.id !== 0 && h('button.link', { type: 'button', onclick: () => act.kick(m.id), 'aria-label': `Togli ${m.name}` }, 'Togli'))))),
+    h('div.stack.push', {},
+      host ? [
+        h('p.muted', {}, online < 2 ? 'Serve almeno un altro giocatore.' : 'Durante la partita tieni l’app aperta: il tuo telefono fa da banco.'),
+        h('button.btn.main', { type: 'button', disabled: online < 2, onclick: act.start }, 'Inizia la partita'),
+      ] : h('p', {}, 'Aspettiamo che inizi chi ha creato la stanza.'),
+      h('button.link', { type: 'button', onclick: act.leave }, host ? 'Chiudi la stanza' : 'Esci dalla stanza'))));
+  root.querySelector('.page').scrollTop = scroll;
+}
+
+export function renderEnd(root, state, act) {
+  const v = state.view;
+  const ranked = v.players.map((p, i) => ({ ...p, i })).filter((p) => p.place).sort((a, b) => a.place - b.place);
+  const others = v.players.filter((p) => !p.place).map((p) => p.name);
+  const my = v.players[v.me].place;
+  root.replaceChildren(h('div.page', {},
+    h('h2', {}, my === 1 ? 'Hai vinto!' : my ? `Sei arrivato ${ORD[my]}` : 'Partita finita'),
+    h('ol.podium', {}, ranked.map((p) => h('li', {}, h('b', {}, ORD[p.place]), p.name))),
+    others.length > 0 && h('p.muted', {}, `Con carte ancora in mano: ${others.join(', ')}`),
+    h('div.stack.push', {},
+      state.host ? h('button.btn.main', { type: 'button', onclick: act.again }, 'Nuova partita') : h('p', {}, 'Chi ha creato la stanza può iniziare una nuova partita.'),
+      h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))));
+}
+
+export function rulesContent() {
+  const list = (...items) => h('ul', {}, items.map((t) => h('li', {}, t)));
+  return [
+    h('h2', {}, 'Come si gioca'),
+    h('p', {}, 'Vince chi finisce per primo tutte le carte. Si continua fino al terzo posto.'),
+    h('h3', {}, 'All’inizio'),
+    list('Ognuno ha 3 carte coperte, 3 scoperte e 3 in mano.', 'Prima di iniziare puoi sostituire le tue scoperte con carte migliori della mano. Le coperte non si toccano.'),
+    h('h3', {}, 'Il tuo turno'),
+    list('Gioca una carta di valore uguale o superiore. L’ordine è 3, 4, 5, 6, 7, 8, 9, J, Q, K, A.', 'Puoi giocare insieme più carte dello stesso valore.', 'Finché c’è il mazzo, peschi da solo fino ad avere 3 carte in mano.'),
+    h('h3', {}, 'Se non hai carte da giocare'),
+    list('Prendi tutte le carte dal tavolo.', 'Oppure rischia: giri una carta del mazzo. Se va bene è giocata, se no la prendi insieme a tutte le altre.'),
+    h('h3', {}, 'Carte speciali, sempre giocabili'),
+    list('10: elimina le carte sul tavolo, poi tocca al prossimo.', '2: azzera la scala e giochi subito un’altra carta qualsiasi.'),
+    h('h3', {}, 'Il finale'),
+    list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.'),
+  ];
+}

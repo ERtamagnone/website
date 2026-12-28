@@ -1,0 +1,179 @@
+import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent } from './ui.js';
+
+const root = document.getElementById('app');
+const dialog = document.getElementById('dialog');
+const linkBox = document.getElementById('link-status');
+const toastBox = document.getElementById('toast');
+const RESUME_MS = 6 * 60 * 60 * 1000;
+
+let session = null; // Host o Guest
+let state = null;
+let installEvent = null;
+let wakeLock = null;
+let wasMyTurn = false;
+
+/* ---------- Avvisi e finestre ---------- */
+
+let toastTimer;
+function toast(text) {
+  toastBox.textContent = text;
+  toastBox.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastBox.classList.remove('show'), 2600);
+}
+
+function openDialog(content, buttons = []) {
+  const close = () => dialog.close();
+  dialog.replaceChildren(...content, h('div.stack', {},
+    buttons.map(([text, cls, fn]) => h('button.btn', { type: 'button', class: cls, onclick: () => { close(); fn?.(); } }, text))));
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+
+const rules = () => openDialog(rulesContent(), [['Ho capito', 'main']]);
+
+function showLink(ok, info) {
+  if (ok) { linkBox.hidden = true; return; }
+  let title = 'Collegamento perso, riprovo…';
+  let help = '';
+  if (!info) help = 'Controlla la connessione a internet.'; // telefono che fa da banco
+  else if (info.why === 'missing') {
+    title = info.joined ? 'Il telefono che fa da banco non risponde' : 'Stanza non trovata, riprovo…';
+    help = info.joined ? 'La partita riprende quando chi ha creato la stanza riapre l’app.' : 'Controlla il codice. Chi ha creato la stanza deve tenere l’app aperta.';
+  } else if (info.why === 'server') help = 'Il servizio di collegamento non risponde. Controlla internet.';
+  else if (info.failures >= 2) help = 'Se non si collega, provate a stare tutti sullo stesso Wi-Fi.';
+  linkBox.replaceChildren(h('p', {}, title), ...(help ? [h('p', {}, help)] : []));
+  linkBox.hidden = false;
+}
+
+/* ---------- Stanza ---------- */
+
+const events = {
+  state(s) {
+    const started = s.stage === 'game' && state?.stage !== 'game';
+    if (started) resetTable();
+    state = s;
+    draw();
+    const mine = s.stage === 'game' && s.view.phase === 'play' && s.view.turn === s.view.me;
+    if (mine && !wasMyTurn) navigator.vibrate?.(60);
+    wasMyTurn = mine;
+    keepAwake();
+  },
+  link: showLink,
+  error: toast,
+  fatal(text) { end(); openDialog([h('h2', {}, 'Sei fuori dalla stanza'), h('p', {}, text)], [['Va bene', 'main']]); },
+};
+
+function end() {
+  session?.close?.();
+  session = null;
+  state = null;
+  linkBox.hidden = true;
+  wakeLock?.release?.().catch(() => {});
+  wakeLock = null;
+  history.replaceState(null, '', location.pathname);
+  draw();
+}
+
+function saveName(raw) {
+  const name = cleanName(raw);
+  if (!name) { toast('Scrivi il tuo nome'); document.getElementById('name')?.focus(); return null; }
+  store.set('name', name);
+  return name;
+}
+
+const act = {
+  create(rawName) {
+    const name = saveName(rawName);
+    if (!name) return;
+    store.del('guest');
+    session = new Host(events, { name });
+  },
+  join(rawName, rawCode) {
+    const name = saveName(rawName);
+    if (!name) return;
+    const code = cleanCode(rawCode);
+    if (code.length !== CODE_LENGTH) { toast('Il codice ha 5 lettere'); document.getElementById('code')?.focus(); return; }
+    session = new Guest(events, { code, name });
+    renderWaiting(root, `Entro nella stanza ${code}…`, end);
+  },
+  play(move) { session?.play(move, state.view.seq); },
+  auto(seat) { session.setAuto(seat); },
+  start() { session.start(); },
+  kick(id) { session.kick(id); },
+  again() { session.backToLobby(); },
+  rules,
+  leave() {
+    const text = state.host ? 'Se esci la stanza si chiude per tutti.' : state.stage === 'game' && state.view.phase !== 'end' ? 'Il telefono giocherà da solo al tuo posto.' : 'Potrai rientrare con lo stesso codice.';
+    openDialog([h('h2', {}, 'Vuoi uscire?'), h('p', {}, text)], [['Esci', 'danger', end], ['Resta', '']]);
+  },
+  async share() {
+    const url = roomUrl();
+    const data = { title: 'Nove carte', text: `Giochi a Nove carte? Codice stanza: ${state.code}`, url };
+    try {
+      if (navigator.share) await navigator.share(data);
+      else { await navigator.clipboard.writeText(url); toast('Link copiato'); }
+    } catch (e) {
+      if (e.name !== 'AbortError') openDialog([h('h2', {}, 'Link della stanza'), h('p', { style: { 'overflow-wrap': 'anywhere' } }, url)], [['Chiudi', 'main']]);
+    }
+  },
+  async install() {
+    if (installEvent) {
+      installEvent.prompt();
+      const { outcome } = await installEvent.userChoice;
+      installEvent = null;
+      if (outcome === 'accepted') draw();
+      return;
+    }
+    const step = (...items) => h('ol', {}, items.map((t) => h('li', {}, t)));
+    openDialog([h('h2', {}, 'Installa Nove carte'),
+      h('h3', {}, 'iPhone e iPad'), step('Apri questa pagina in Safari.', 'Tocca Condividi (il quadrato con la freccia in su).', 'Scegli “Aggiungi alla schermata Home”.'),
+      h('h3', {}, 'Android'), step('Apri questa pagina in Chrome.', 'Tocca i tre puntini in alto.', 'Scegli “Installa app” o “Aggiungi a schermata Home”.')],
+    [['Ho capito', 'main']]);
+  },
+};
+
+const roomUrl = () => `${location.origin}${location.pathname}#${state.code}`;
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const hashCode = () => { const c = cleanCode(location.hash); return c.length === CODE_LENGTH ? c : ''; };
+
+function draw() {
+  if (!session) renderHome(root, { name: store.get('name') || '', code: hashCode(), install: !installed(), act });
+  else if (!state) return;
+  else if (state.stage === 'lobby') renderLobby(root, state, { url: roomUrl(), act });
+  else if (state.view.phase === 'end') renderEnd(root, state, act);
+  else renderTable(root, state, act);
+}
+
+/* ---------- Telefono ---------- */
+
+async function keepAwake() {
+  if (state?.stage !== 'game' || document.hidden || wakeLock || !navigator.wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch { wakeLock = null; }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  session?.wake();
+  keepAwake();
+});
+window.addEventListener('online', () => session?.wake());
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; });
+window.addEventListener('appinstalled', () => { installEvent = null; if (!session) draw(); });
+window.addEventListener('hashchange', () => { if (!session) draw(); });
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+/* ---------- Avvio: riprende la stanza se l'app era stata chiusa o ricaricata ---------- */
+
+const recent = (s) => s && Date.now() - s.at < RESUME_MS && (!hashCode() || hashCode() === s.code);
+const savedHost = store.get('host');
+const savedGuest = store.get('guest');
+if (recent(savedHost)) session = new Host(events, { saved: savedHost });
+else if (recent(savedGuest)) act.join(savedGuest.name, savedGuest.code);
+else draw();
