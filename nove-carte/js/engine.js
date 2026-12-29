@@ -7,7 +7,9 @@ export const MAX_PLAYERS = 12;
 
 export const rank = (c) => (c % 13) + 2;
 export const suit = (c) => Math.floor((c % 52) / 13); // 0 cuori, 1 quadri, 2 fiori, 3 picche
-export const decksFor = (n) => (n <= 4 ? 1 : n <= 8 ? 2 : 3);
+export const decksFor = (n) => (n <= 4 ? 1 : n <= 8 ? 2 : 3); // consigliati
+export const minDecks = (n) => Math.ceil((n * 9) / 52);           // indispensabili per dare 9 carte a testa
+export const MAX_DECKS = 6;
 
 // Per le mosse automatiche: 2 e 10 si tengono per ultimi.
 const worth = (c) => (rank(c) === 2 || rank(c) === 10 ? 15 : rank(c));
@@ -22,10 +24,10 @@ function randomInt(n) {
   return buf[0] % n;
 }
 
-export function createGame(names, rnd = randomInt) {
+export function createGame(names, { decks, rnd = randomInt } = {}) {
   const n = names.length;
   if (n < MIN_PLAYERS || n > MAX_PLAYERS) fail('Servono da 2 a 12 giocatori.');
-  const deck = Array.from({ length: 52 * decksFor(n) }, (_, i) => i);
+  const deck = Array.from({ length: 52 * Math.min(MAX_DECKS, Math.max(decks || decksFor(n), minDecks(n))) }, (_, i) => i);
   for (let i = deck.length - 1; i > 0; i--) {
     const j = rnd(i + 1);
     [deck[i], deck[j]] = [deck[j], deck[i]];

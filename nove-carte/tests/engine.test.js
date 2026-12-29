@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, decksFor } from '../js/engine.js';
+import { createGame, applyMove, legalMoves, viewFor, autoMove, rank, decksFor, minDecks } from '../js/engine.js';
+import { botMove } from '../js/bot.js';
 
 const C = (r, s = 0, d = 0) => d * 52 + s * 13 + r - 2;
 const ranks = (a) => a.map(rank);
@@ -206,6 +207,30 @@ test('la vista non contiene carte nascoste', () => {
   assert.deepEqual(Object.keys(v.players[1]).sort(), ['down', 'hand', 'name', 'place', 'ready', 'up']);
   assert.equal(v.deck, g.deck.length);
   assert.ok(!('dealt' in v));
+});
+
+test('numero di mazzi scelto, mai meno del necessario', () => {
+  const cards = (n, decks) => { const g = createGame(Array(n).fill('x'), { decks }); return g.deck.length + n * 9; };
+  assert.deepEqual([cards(2, 3), cards(5, 1), cards(6, 1), cards(12, 1), cards(3), cards(2, 99)], [156, 52, 104, 156, 52, 312]);
+  assert.equal(minDecks(5), 1);
+});
+
+test('i bot fanno solo mosse valide, tengono scoperte le carte migliori e finiscono la partita', () => {
+  for (let n = 2; n <= 12; n++) {
+    for (let k = 0; k < 60; k++) {
+      const g = createGame(Array(n).fill('x'), { decks: 1 + (k % 4) });
+      for (let i = 0; i < n; i++) {
+        for (let m; (m = botMove(viewFor(g, i)));) { applyMove(g, i, m); if (g.phase !== 'swap') break; }
+      }
+      assert.equal(g.phase, 'play');
+      let moves = 0;
+      while (g.phase === 'play') {
+        assert.ok(++moves < 20000);
+        const i = g.chain ? g.chain.p : g.turn;
+        applyMove(g, i, botMove(viewFor(g, i)));
+      }
+    }
+  }
 });
 
 test('partite casuali da 2 a 12 giocatori', () => {

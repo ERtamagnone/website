@@ -116,6 +116,14 @@ const act = {
     store.del('guest');
     session = new Host(events, { name });
   },
+  solo(rawName) {
+    const name = saveName(rawName);
+    if (!name) return;
+    store.del('guest');
+    session = new Host(events, { name, solo: true });
+  },
+  bots(n) { session.setBots(n); },
+  decks(n) { session.setDecks(n); },
   join(rawName, rawCode) {
     const name = saveName(rawName);
     if (!name) return;
@@ -157,7 +165,8 @@ const act = {
     openDialog([h('h2', {}, 'Azzerare la classifica?'), h('p', {}, 'Si cancellano i risultati salvati su questo telefono. Non si può annullare.')], [['Azzera', 'danger', clearScores], ['Annulla', '']]);
   },
   leave() {
-    const text = state.host ? 'Se esci la stanza si chiude per tutti.' : state.stage === 'game' && state.view.phase !== 'end' ? 'Il telefono giocherà da solo al tuo posto.' : 'Potrai rientrare con lo stesso codice.';
+    if (state.solo && (state.stage === 'lobby' || state.view.phase === 'end')) { end(); return; }
+    const text = state.solo ? 'La partita contro i bot si interrompe.' : state.host ? 'Se esci la stanza si chiude per tutti.' : state.stage === 'game' && state.view.phase !== 'end' ? 'Il telefono giocherà da solo al tuo posto.' : 'Potrai rientrare con lo stesso codice.';
     openDialog([h('h2', {}, 'Vuoi uscire?'), h('p', {}, text)], [['Esci', 'danger', end], ['Resta', '']]);
   },
   async share() {

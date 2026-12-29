@@ -1,9 +1,10 @@
 // Stanze online. I messaggi passano dai server di relay.js, cifrati per ogni giocatore. Il telefono di chi crea la stanza (Host) fa da arbitro:
 // tiene lo stato, controlla le mosse e manda a ciascuno solo ciò che può vedere.
-import { createGame, applyMove, autoMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS } from './engine.js';
+import { createGame, applyMove, autoMove, viewFor, MoveError, MAX_PLAYERS, MIN_PLAYERS, MAX_DECKS, decksFor, minDecks } from './engine.js';
+import { botMove, BOT_NAMES } from './bot.js';
 import { Relay, SERVERS, makeKeys, sharedKey, seal, unseal, topicFor } from './relay.js';
 
-const VERSION = 4; // da aumentare se cambiano i messaggi o le regole
+const VERSION = 5; // da aumentare se cambiano i messaggi o le regole
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // senza I e O, facili da confondere
 const PING_MS = 4000;
 const DEAD_MS = 13000;
@@ -57,7 +58,7 @@ const ID = /^[0-9a-f]{32}$/;
 
 export class Host {
   /** on.state(snapshot), on.link(ok, info), on.servers(collegati, totale), on.error(testo), on.fatal(testo) */
-  constructor(on, { name, saved } = {}) {
+  constructor(on, { name, saved, solo = false } = {}) {
     this.on = on;
     this.conns = new Map(); // id giocatore -> canale
     this.guests = new Map(); // id telefono -> promessa del canale
@@ -65,20 +66,25 @@ export class Host {
     this.closed = false;
     if (saved) {
       this.code = saved.code;
-      this.members = saved.members.map((m) => ({ ...m, online: m.id === 0 }));
+      this.members = saved.members.map((m) => ({ ...m, online: m.id === 0 || !!m.bot }));
+      this.decks = saved.decks || null;
+      this.solo = !!saved.solo;
       this.game = saved.game;
       this.seats = saved.seats;
       this.nextId = saved.nextId;
     } else {
-      this.code = newCode();
+      this.solo = solo;   // da soli contro i bot: niente rete
+      this.decks = null;  // null: numero consigliato
+      this.code = solo ? '' : newCode();
       this.members = [{ id: 0, token: null, name: cleanName(name) || 'Giocatore', online: true, auto: false }];
       this.game = null;
       this.seats = [];
       this.nextId = 1;
     }
     this.since = Date.now();
-    this.open().catch(() => on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'));
+    if (!this.solo) this.open().catch(() => on.fatal('Questo browser non permette il gioco online. Prova con Chrome o Safari aggiornati.'));
     this.timer = setInterval(() => this.heartbeat(), PING_MS);
+    if (!saved && solo) this.addBots(3);
     queueMicrotask(() => this.changed());
   }
 
@@ -153,6 +159,7 @@ export class Host {
     let m = this.members.find((x) => x.token === msg.token);
     if (!m) {
       if (this.game) return refuse('La partita è già iniziata. Potrai entrare alla prossima.');
+      if (this.members.length >= MAX_PLAYERS) this.removeBot(); // un amico prende il posto di un bot
       if (this.members.length >= MAX_PLAYERS) return refuse('La stanza è piena: massimo 12 giocatori.');
       m = { id: this.nextId++, token: msg.token, name: this.uniqueName(msg.name), online: true, auto: false };
       this.members.push(m);
@@ -194,13 +201,41 @@ export class Host {
     this.changed();
   }
 
+  addBots(count) {
+    for (let i = 0; i < count && this.members.length < MAX_PLAYERS; i++) {
+      const free = BOT_NAMES.find((n) => !this.members.some((m) => m.name === n));
+      this.members.push({ id: this.nextId++, token: null, name: free || this.uniqueName('Bot'), online: true, auto: false, bot: true });
+    }
+  }
+
+  removeBot() {
+    const i = this.members.findLastIndex((m) => m.bot);
+    if (i >= 0) this.members.splice(i, 1);
+  }
+
+  setBots(count) {
+    if (this.game) return;
+    const now = this.members.filter((m) => m.bot).length;
+    if (count > now) this.addBots(count - now);
+    for (let i = now; i > Math.max(0, count); i--) this.removeBot();
+    this.changed();
+  }
+
+  setDecks(count) {
+    if (this.game) return;
+    const n = this.members.length;
+    const value = Math.min(MAX_DECKS, Math.max(minDecks(n), count));
+    this.decks = value === decksFor(n) ? null : value;
+    this.changed();
+  }
+
   start() {
     const ready = this.members.filter((m) => m.online);
     if (this.game || ready.length < MIN_PLAYERS) return;
     this.members = ready;
     this.members.forEach((m) => { m.auto = false; });
     this.seats = ready.map((m) => m.id);
-    this.game = createGame(ready.map((m) => m.name));
+    this.game = createGame(ready.map((m) => m.name), { decks: this.decks });
     this.changed();
   }
 
@@ -240,24 +275,42 @@ export class Host {
     clearTimeout(this.autoTimer);
     const g = this.game;
     if (!g || g.phase === 'end') return;
-    const seat = this.seats.findIndex((id, i) => this.member(id)?.auto && (g.phase === 'swap' ? !g.players[i].ready : g.turn === i));
+    const bot = (i) => !!this.member(this.seats[i])?.bot;
+    const auto = (i) => bot(i) || !!this.member(this.seats[i])?.auto;
+    const adding = !!g.chain && bot(g.chain.p);
+    const seat = adding ? g.chain.p : this.seats.findIndex((_, i) => auto(i) && (g.phase === 'swap' ? !g.players[i].ready : g.turn === i));
     if (seat < 0) return;
+    // I bot lasciano il tempo di seguire le animazioni; se tutte le persone hanno finito, accelerano.
+    const watching = this.seats.some((_, i) => !auto(i) && !g.players[i].place);
+    let wait = !bot(seat) ? AUTO_MS : adding ? 900 : g.phase === 'swap' ? 500 : watching ? 1300 + Math.random() * 700 : 750;
+    if (g.chain && !adding && !auto(g.chain.p)) wait = AUTO_MS * 3; // tempo per aggiungere una carta uguale
     this.autoTimer = setTimeout(() => {
-      const move = this.member(this.seats[seat])?.auto && autoMove(g, seat);
-      if (move && g === this.game) { applyMove(g, seat, move); this.changed(); }
-    }, g.chain ? AUTO_MS * 3 : AUTO_MS); // lascia il tempo di aggiungere una carta uguale
+      if (g !== this.game || !auto(seat)) return;
+      const think = () => (bot(seat) ? botMove(viewFor(g, seat)) : autoMove(g, seat));
+      let move = think();
+      if (!move) return;
+      do applyMove(g, seat, move); while (g.phase === 'swap' && (move = think())); // tutti gli scambi in una volta
+      this.changed();
+    }, wait);
   }
 
   snapshot(id) {
-    const base = { code: this.code, host: id === 0 };
+    const base = { code: this.code, host: id === 0, solo: this.solo };
     if (!this.game) {
-      return { ...base, stage: 'lobby', you: id, members: this.members.map(({ id: mid, name, online }) => ({ id: mid, name, online })) };
+      const n = this.members.length;
+      return {
+        ...base, stage: 'lobby', you: id,
+        members: this.members.map(({ id: mid, name, online, bot }) => ({ id: mid, name, online, bot: !!bot })),
+        bots: this.members.filter((m) => m.bot).length,
+        decks: { count: Math.max(this.decks || decksFor(n), minDecks(n)), min: minDecks(n), max: MAX_DECKS, best: decksFor(n) },
+      };
     }
     const view = viewFor(this.game, this.seats.indexOf(id));
     view.players.forEach((p, i) => {
       const m = this.member(this.seats[i]);
       p.online = !!m?.online;
       p.auto = !!m?.auto;
+      p.bot = !!m?.bot;
       p.isHost = this.seats[i] === 0;
     });
     return { ...base, stage: 'game', view };
@@ -268,8 +321,8 @@ export class Host {
   changed() {
     if (this.closed) return;
     this.rev++;
-    const { code, members, game, seats, nextId } = this;
-    store.set('host', { code, members, game, seats, nextId, at: Date.now() });
+    const { code, members, game, seats, nextId, decks, solo } = this;
+    store.set('host', { code, members, game, seats, nextId, decks, solo, at: Date.now() });
     for (const [id, conn] of this.conns) this.sendState(id, conn);
     this.on.state(this.snapshot(0));
     this.scheduleAuto();

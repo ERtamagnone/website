@@ -1,7 +1,8 @@
 // Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
 import { rank, suit } from './engine.js';
+import { MAX_BOTS } from './bot.js';
 import { animateTable, capture, confetti, dealTable, moveSelection, stopFx } from './fx.js';
-import { pointsFor } from './scores.js';
+import { counts, pointsFor } from './scores.js';
 
 /** Crea un elemento. I testi passano sempre da textContent, mai da HTML. */
 export function h(tag, props = {}, ...kids) {
@@ -59,6 +60,12 @@ const mini = (c) => h('span.mini', { class: `${isRed(c) ? 'red' : ''} ${special(
 /** Icona di due carte e numero, al posto della scritta "in mano". */
 const handCount = (n) => [suitIcon(0, 'M9 2h10a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-1V7a3 3 0 0 0-3-3H7a2 2 0 0 1 2-2zM5 6h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'), String(n)];
 
+const botIcon = () => suitIcon(0, 'M11 2h2v3h5a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3h5zM8.5 9.5a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zm7 0a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM8 15v2h8v-2z');
+
+const ICON = {
+  rules: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2.8c-2.2 0-3.8 1.4-3.9 3.4h2.2c.1-.9.7-1.5 1.7-1.5s1.6.6 1.6 1.4c0 .8-.4 1.2-1.3 1.8-1 .7-1.5 1.4-1.5 2.7v.4H13v-.3c0-.7.3-1.1 1.2-1.7 1.1-.7 1.7-1.6 1.7-2.9 0-2-1.6-3.3-3.9-3.3zM11.9 15.8a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z',
+  exit: 'M5 3h8a2 2 0 0 1 2 2v3h-2V5H5v14h8v-3h2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm12.5 4.5L22 12l-4.5 4.5-1.4-1.4 2.1-2.1H9v-2h9.2l-2.1-2.1z',
+};
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const cards = (n) => plural(n, 'carta', 'carte');
 const ORD = ['', '1°', '2°', '3°'];
@@ -109,7 +116,7 @@ function seat(v, i, state, act) {
   return h('section.seat', {
     class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
     'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
-  }, h('span.who', {}, p.name), status && h('span.count', { title: 'Carte in mano' }, status), body);
+  }, h('span.who', {}, p.bot && botIcon(), p.name), status && h('span.count', { title: 'Carte in mano' }, status), body);
 }
 
 // Avversari attorno al tavolo: quanti su ogni lato, quanti in alto.
@@ -291,8 +298,8 @@ export function renderTable(root, state, act) {
   const cols = rivals <= 3 ? rivals : rivals === 5 || rivals === 6 ? 3 : 4;
   root.replaceChildren(h('div.table', { class: v.phase === 'swap' ? 'choosing' : '', style: { '--cols': cols, '--rows': Math.ceil(rivals / cols) } },
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
-      h('button.link', { type: 'button', onclick: act.rules }, 'Regole'),
-      h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))),
+      h('button.icon-btn', { type: 'button', 'aria-label': 'Regole', title: 'Regole', onclick: act.rules }, suitIcon(0, ICON.rules)),
+      h('button.icon-btn', { type: 'button', 'aria-label': 'Esci', title: 'Esci', onclick: act.leave }, suitIcon(0, ICON.exit)))),
     board(v, state, act),
     h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
@@ -304,7 +311,16 @@ export function renderTable(root, state, act) {
 
 /* ---------- Altre schermate ---------- */
 
-const C = (r, s) => s * 13 + r - 2;
+/** "Nove carte" ha nove lettere: ognuna è una carta distribuita dal mazzo, che ogni tanto si gira e si conta da 1 a 9. */
+function cardTitle() {
+  const letters = [...'NOVECARTE'];
+  return h('h1.nine', { 'aria-label': 'Nove carte' },
+    letters.map((c, i) => {
+      const row = i < 4 ? 0 : 1, col = row ? i - 4 : i;
+      return h('span.nine-card', { 'aria-hidden': 'true', class: i % 2 ? 'red' : '', style: { '--i': i, '--dx': 4 - col, '--dy': -row, 'grid-area': `${row + 1} / ${col + 1}` } },
+        h('span.nine-turn', {}, h('span.nine-face', {}, suitIcon([39, 0, 26, 13][i % 4]), c), h('span.nine-back', {}, i + 1)));
+    }), h('span.nine-deck', { 'aria-hidden': 'true' }));
+}
 
 function cameraIcon() {
   return suitIcon(0, 'M9 4 7.5 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L15 4zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z');
@@ -316,10 +332,11 @@ export function renderHome(root, { name, code, install, act }) {
   const join = h('form.stack', { onsubmit: (e) => { e.preventDefault(); act.join(nameInput.value, codeInput.value); } },
     h('div.row', {}, codeInput, h('button.btn', { type: 'submit', class: code ? 'main' : '' }, 'Entra')),
     h('button.btn.scan', { type: 'button', onclick: () => act.scan(nameInput.value) }, cameraIcon(), 'Inquadra il QR'));
-  const create = h('button.btn', { type: 'button', class: code ? '' : 'main', onclick: () => act.create(nameInput.value) }, 'Crea una stanza');
+  const create = h('div.row', {},
+    h('button.btn', { type: 'button', class: code ? '' : 'main', onclick: () => act.create(nameInput.value) }, 'Crea una stanza'),
+    h('button.btn', { type: 'button', onclick: () => act.solo(nameInput.value) }, 'Gioca da solo'));
   root.replaceChildren(h('div.page', {},
-    h('div.fan', { 'aria-hidden': 'true' }, [C(9, 3), C(2, 0), C(13, 2), C(10, 1), C(14, 3)].map((c, i) => card(c, { style: { transform: `rotate(${(i - 2) * 5}deg)` } }))),
-    h('div.stack', {}, h('h1.wave-title', { 'aria-label': 'Nove carte' }, [...'Nove carte'].map((c, i) => h('span', { 'aria-hidden': 'true', style: { '--i': i } }, c))), h('p.muted', {}, 'Da 2 a 12 giocatori, ognuno col proprio telefono.')),
+    h('div.stack', {}, cardTitle(), h('p.muted', {}, 'Da 2 a 12 giocatori, ognuno col proprio telefono.')),
     h('label', {}, 'Il tuo nome', nameInput),
     h('div.stack', {}, code ? [join, create] : [create, join]),
     install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
@@ -364,7 +381,36 @@ function zoomQr(small) {
   box.addEventListener('cancel', close);
 }
 
+function stepper(name, note, value, min, max, onchange) {
+  const button = (text, label, to) => h('button.step-btn', { type: 'button', 'aria-label': `${label}: ${name}`, 'data-step': `${name}${text}`, disabled: to < min || to > max, onclick: () => onchange(to) }, text);
+  return h('div.setting', {}, h('div', {}, h('b', {}, name), h('p.muted', {}, note)),
+    h('div.stepper', {}, button('−', 'Diminuisci', value - 1), h('output', {}, value), button('+', 'Aumenta', value + 1)));
+}
+
+/** Bot e mazzi: li cambia chi crea la partita, gli altri li vedono soltanto. */
+function settings({ members, bots, decks, host, solo }, act) {
+  if (!host) return h('p.muted', {}, `${bots ? plural(bots, 'bot', 'bot') : 'Nessun bot'}, ${plural(decks.count, 'mazzo', 'mazzi')}`);
+  const people = members.length - bots;
+  return h('div.settings', {},
+    stepper('Bot', solo ? 'I tuoi avversari' : 'Giocano insieme a voi', bots, solo ? 1 : 0, Math.min(MAX_BOTS, 12 - people), act.bots),
+    stepper('Mazzi', `${decks.count * 52} carte. ${decks.count === decks.best ? 'Numero consigliato' : `Consigliati: ${decks.best}`}`, decks.count, decks.min, decks.max, act.decks));
+}
+
+function renderSolo(root, state, act) {
+  root.replaceChildren(h('div.page', {},
+    h('h2', {}, 'Partita contro i bot'),
+    h('p.muted', {}, 'Si gioca anche senza internet. Queste partite non contano per la classifica generale.'),
+    settings(state, act),
+    h('div.stack.push', {},
+      h('button.btn.main', { type: 'button', onclick: act.start }, 'Inizia la partita'),
+      h('button.link', { type: 'button', onclick: act.leave }, 'Torna indietro'))));
+}
+
 export function renderLobby(root, state, { url, serverText, act }) {
+  // Dopo un tocco sui pulsanti + e − la tastiera e i lettori di schermo restano sullo stesso pulsante.
+  const focused = root.contains(document.activeElement) && document.activeElement.dataset.step;
+  const refocus = () => { if (focused) root.querySelector(`[data-step="${focused}"]`)?.focus({ preventScroll: true }); };
+  if (state.solo) { renderSolo(root, state, act); refocus(); return; }
   const { members, host, you, code } = state;
   const online = members.filter((m) => m.online).length;
   const qr = h('button.qr', { type: 'button', 'aria-label': 'Ingrandisci il codice QR', onclick: () => zoomQr(qr) });
@@ -378,18 +424,20 @@ export function renderLobby(root, state, { url, serverText, act }) {
   root.replaceChildren(h('div.page', {},
     h('div.invite', {}, qr, h('div', {}, h('p.muted', {}, 'Codice stanza'), h('p.room-code', { id: 'room-code' }, code))),
     h('button.btn', { type: 'button', onclick: act.share }, 'Invita gli amici'),
+    settings(state, act),
     h('div', {}, h('p.muted', {}, plural(members.length, 'giocatore', 'giocatori') + ' su 12'),
-      h('ul.people', {}, members.map((m) => h('li', { class: m.online ? '' : 'off' }, m.name,
-        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', !m.online && 'scollegato'].filter(Boolean).join(', ')),
-        host && m.id !== 0 && h('button.link', { type: 'button', onclick: () => act.kick(m.id), 'aria-label': `Togli ${m.name}` }, 'Togli'))))),
+      h('ul.people', {}, members.map((m) => h('li', { class: m.online ? '' : 'off' }, m.bot && botIcon(), m.name,
+        h('span.tag', {}, [m.id === you && 'tu', m.id === 0 && 'crea la stanza', m.bot && 'bot', !m.online && 'scollegato'].filter(Boolean).join(', ')),
+        host && m.id !== 0 && !m.bot && h('button.link', { type: 'button', onclick: () => act.kick(m.id), 'aria-label': `Togli ${m.name}` }, 'Togli'))))),
     h('div.stack.push', {},
       host ? [
-        h('p.muted', {}, online < 2 ? 'Serve almeno un altro giocatore.' : 'Durante la partita tieni l’app aperta: il tuo telefono fa da banco.'),
+        h('p.muted', {}, online < 2 ? 'Invita qualcuno oppure aggiungi un bot.' : 'Durante la partita tieni l’app aperta: il tuo telefono fa da banco.'),
         h('button.btn.main', { type: 'button', disabled: online < 2, onclick: act.start }, 'Inizia la partita'),
       ] : h('p', {}, 'Aspettiamo che inizi chi ha creato la stanza.'),
       h('button.link', { type: 'button', onclick: act.leave }, host ? 'Chiudi la stanza' : 'Esci dalla stanza'),
       h('p.muted.small', { id: 'servers' }, serverText))));
   root.querySelector('.page').scrollTop = scroll;
+  refocus();
 }
 
 let celebrated = null; // partita già festeggiata: non si ripete a ogni aggiornamento
@@ -418,15 +466,15 @@ export function renderEnd(root, state, { rows, act }) {
     const p = by(place);
     return p && h('li.step', { class: `p${place}` + (p === v.players[v.me] ? ' me' : ''), value: place },
       h('span.champ', {}, h('span.medal', { 'aria-hidden': 'true' }, place), h('span.name', {}, p.name)),
-      h('span.block', {}, h('span', {}, `+${pointsFor(place, n)}`)));
+      h('span.block', {}, counts(v) && h('span', {}, `+${pointsFor(place, n)}`)));
   };
-  const gained = new Map(v.players.map((p) => [p.name.toLowerCase(), pointsFor(p.place, n)]));
+  const gained = new Map(counts(v) ? v.players.filter((p) => !p.bot).map((p) => [p.name.toLowerCase(), pointsFor(p.place, n)]) : []);
   root.replaceChildren(h('div.page.end', { class: party ? 'party' : '' },
     h('h2', {}, my === 1 ? 'Hai vinto!' : `Vince ${by(1).name}!`),
     my !== 1 && h('p.muted', {}, my ? `Sei arrivato ${ORD[my]}` : 'Stavolta niente podio. Rivincita?'),
     h('ol.steps', {}, [2, 1, 3].map(step)),
     others.length > 0 && h('p.muted', {}, `Fuori dal podio: ${others.join(', ')}`),
-    h('section.stack', {}, h('h3', {}, 'Classifica generale'), standingsTable(rows, gained)),
+    !state.solo && h('section.stack', {}, h('h3', {}, 'Classifica generale'), standingsTable(rows, gained)),
     h('div.stack.push.dock', {},
       state.host ? h('button.btn.main', { type: 'button', onclick: act.again }, 'Nuova partita') : h('p', {}, 'Chi ha creato la stanza può iniziare una nuova partita.'),
       h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))));
@@ -453,6 +501,6 @@ export function rulesContent() {
     h('h3', {}, 'Il finale'),
     list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finché hai carte in mano non puoi giocare le scoperte, anche quando raccogli dal tavolo.', 'Se butti insieme tutte le ultime carte in mano, puoi aggiungere le scoperte dello stesso valore.'),
     h('h3', {}, 'Classifica generale'),
-    list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.'),
+    list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.', 'I bot non entrano in classifica e le partite da soli contro i bot non contano.'),
   ];
 }
