@@ -56,6 +56,9 @@ export function card(c, { cls = '', onclick, disabled, style, pressed } = {}) {
 }
 const mini = (c) => h('span.mini', { class: `${isRed(c) ? 'red' : ''} ${special(c)}`, 'data-card': c, role: 'img', 'aria-label': cardName(c) }, label(c), suitIcon(c));
 
+/** Icona di due carte e numero, al posto della scritta "in mano". */
+const handCount = (n) => [suitIcon(0, 'M9 2h10a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-1V7a3 3 0 0 0-3-3H7a2 2 0 0 1 2-2zM5 6h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z'), String(n)];
+
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const cards = (n) => plural(n, 'carta', 'carte');
 const ORD = ['', '1°', '2°', '3°'];
@@ -102,7 +105,7 @@ function seat(v, i, state, act) {
   } else {
     body = h('div.minis', {}, p.down.map((d, s) => (p.up[s] != null ? mini(p.up[s]) : h('span.mini', { class: d ? 'back' : 'none' }))));
   }
-  const status = p.place ? '' : v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'off' : String(p.hand);
+  const status = p.place ? '' : v.phase === 'swap' && p.ready ? '✓' : p.auto ? 'auto' : !p.online ? 'off' : p.hand > 3 ? handCount(p.hand) : String(p.hand);
   return h('section.seat', {
     class: [v.phase === 'play' && v.turn === i && 'turn', !p.online && 'offline'].filter(Boolean).join(' '),
     'data-seat': i, 'aria-label': `${p.name}, ${cards(p.hand)} in mano`,
@@ -245,6 +248,7 @@ function mySide(v, act, redraw, starting) {
   const cls = [myTurn && 'turn', starting && 'start', zoom && 'zoom', swapping && 'swapping', me.place && 'over'].filter(Boolean).join(' ');
   return [h('div.mine', { class: cls },
     myTurn && h('strong.your-turn', {}, v.again ? 'Ancora tu!' : 'Tocca a te!'),
+    v.hand.length > 3 && h('span.in-hand', { role: 'img', 'aria-label': `${v.hand.length} carte in mano` }, handCount(v.hand.length)),
     hand, h('div.bank', {}, bench),
     hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
@@ -315,7 +319,7 @@ export function renderHome(root, { name, code, install, act }) {
   const create = h('button.btn', { type: 'button', class: code ? '' : 'main', onclick: () => act.create(nameInput.value) }, 'Crea una stanza');
   root.replaceChildren(h('div.page', {},
     h('div.fan', { 'aria-hidden': 'true' }, [C(9, 3), C(2, 0), C(13, 2), C(10, 1), C(14, 3)].map((c, i) => card(c, { style: { transform: `rotate(${(i - 2) * 5}deg)` } }))),
-    h('div.stack', {}, h('h1', {}, 'Nove carte'), h('p.muted', {}, 'Da 2 a 12 giocatori, ognuno col proprio telefono.')),
+    h('div.stack', {}, h('h1.wave-title', { 'aria-label': 'Nove carte' }, [...'Nove carte'].map((c, i) => h('span', { 'aria-hidden': 'true', style: { '--i': i } }, c))), h('p.muted', {}, 'Da 2 a 12 giocatori, ognuno col proprio telefono.')),
     h('label', {}, 'Il tuo nome', nameInput),
     h('div.stack', {}, code ? [join, create] : [create, join]),
     install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
