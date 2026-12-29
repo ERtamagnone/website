@@ -188,9 +188,26 @@ input::placeholder { color: #7fa0a1; }
 .pile.gone .card { opacity: .4; }
 .news { text-align: center; font-size: 15px; font-weight: 600; min-height: 33px; padding: 6px 14px; text-wrap: balance; flex: none; }
 
-.mine { flex: none; background: var(--cloth-deep); border-radius: 18px 18px 0 0; padding: 0 0 calc(var(--bottom) + 10px); }
-.mine.turn { box-shadow: inset 0 3px 0 var(--mustard); }
-.bench { display: flex; justify-content: center; gap: 14px; --card-w: 54px; --card-h: 77px; padding: 2px 0 10px; }
+/* Le mie carte: la mano su un vassoio chiaro e rialzato, il banco incassato sotto. */
+.mine { flex: none; position: relative; background: var(--cloth-deep); border-radius: 18px 18px 0 0; padding: 0 0 calc(var(--bottom) + 10px); }
+.tray { position: relative; background: #1c565d; border-radius: 18px 18px 14px 14px; border-top: 3px solid #33757c; box-shadow: 0 5px 12px rgb(0 0 0 / .4); }
+.turn .tray { border-top-color: var(--mustard); }
+.tray-top { display: flex; justify-content: space-between; align-items: center; height: 30px; margin-bottom: -10px; padding: 6px 14px 0; font-size: 14px; font-weight: 600; color: #d3e6e4; }
+.your-turn { background: var(--mustard); color: #2b1d00; font-size: 15px; font-weight: 800; line-height: 24px; padding: 0 12px; border-radius: 12px; }
+.bank { position: relative; padding: 10px 0 0; }
+.bank-name { position: absolute; left: 14px; top: 12px; font-size: 13px; font-weight: 600; color: var(--muted); max-width: 52px; line-height: 1.2; }
+.bench { display: flex; justify-content: center; gap: 12px; --card-w: 46px; --card-h: 66px; padding: 0 0 8px; }
+/* Mano finita: il banco prende il posto della mano. */
+.zoom .hand { display: none; }
+.zoom .tray-top { margin-bottom: 0; padding-bottom: 6px; height: 36px; }
+.zoom .bank { padding-top: 16px; }
+.zoom .bank-name, .over .bank { display: none; }
+.zoom .bench { --card-w: 84px; --card-h: 120px; gap: 18px; padding-bottom: 12px; }
+/* Inizio del mio turno: un lampo sul bordo e l'etichetta che entra. */
+.start .your-turn { animation: your-turn 380ms var(--ease-out) 260ms both; }
+@keyframes your-turn { from { transform: translateX(24px) scale(.95); opacity: 0; } }
+.start .tray::after { content: ''; position: absolute; inset: -3px 0 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mustard), 0 0 26px 4px rgb(244 183 59 / .75); opacity: 0; pointer-events: none; animation: my-glow 720ms ease 260ms; }
+@keyframes my-glow { 30% { opacity: 1; } }
 .spot { position: relative; width: var(--card-w); height: calc(var(--card-h) + 8px); }
 .spot > .card { position: absolute; left: 0; top: 0; }
 .spot > .card.up { top: 8px; }
@@ -228,6 +245,12 @@ input::placeholder { color: #7fa0a1; }
 .mark { position: absolute; width: 110px; height: 110px; opacity: 0; color: #e4dcff; filter: drop-shadow(0 0 12px #7f6bff); }
 .mark svg { width: 100%; height: 100%; fill: currentColor; }
 .bit { position: absolute; width: 8px; height: 12px; opacity: 0; }
+
+.scan { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.scan svg { width: 24px; height: 24px; fill: currentColor; }
+.camera { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: #000; margin-bottom: 12px; }
+.camera video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.frame { position: absolute; inset: 16%; border: 4px solid var(--mustard); border-radius: 18px; }
 
 /* ---------- Avvisi ---------- */
 #link-status {
@@ -277,16 +300,26 @@ dialog .btn:not(.main, .danger) { background: #e6dcc4; }
 /* Telefoni bassi */
 @media (max-height: 700px) {
   :root { --card-w: 52px; --card-h: 74px; }
-  .bench { --card-w: 46px; --card-h: 66px; padding-bottom: 8px; }
+  .bench { --card-w: 42px; --card-h: 60px; }
+  .zoom .bench { --card-w: 76px; --card-h: 109px; }
   .hand { padding-top: 18px; }
   .page { gap: 16px; }
 }
 @media (max-height: 600px) {
   :root { --card-w: 46px; --card-h: 66px; }
-  .bench { --card-w: 38px; --card-h: 54px; padding-bottom: 4px; }
+  .bench { --card-w: 36px; --card-h: 51px; padding-bottom: 2px; }
+  .zoom .bench { --card-w: 62px; --card-h: 89px; }
+  .bank { padding-top: 7px; }
+  .tray-top { height: 26px; padding-top: 4px; }
+  .hand { padding-bottom: 5px; }
   .board { --mini: 27px; gap: 6px 4px; }
-  .side { gap: 6px; }
-  .actions { min-height: 48px; }
+  .board.many { --mini: 24px; }
+  .many .side { gap: 4px; }
+  .many .who { line-height: 16px; }
+  .many .seat { padding: 2px 5px 4px; }
+  .actions { min-height: 44px; }
+  .actions .btn { min-height: 44px; }
+  .bar { min-height: 40px; }
   .news { min-height: 28px; padding: 3px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {

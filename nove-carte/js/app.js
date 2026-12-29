@@ -1,5 +1,6 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
 import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner } from './ui.js';
+import { startScan } from './scan.js';
 import { stopFx } from './fx.js';
 import { record, standings, clearScores } from './scores.js';
 
@@ -122,6 +123,25 @@ const act = {
     session = new Guest(events, { code, name });
     renderWaiting(root, `Entro nella stanza ${code}…`, serverText, end);
   },
+  scan(rawName) {
+    const video = h('video', { muted: true, playsinline: true, 'aria-label': 'Immagine della fotocamera' });
+    video.muted = true; // iPhone avvia il video da solo soltanto se è muto
+    const note = h('p', { role: 'status' }, 'Punta il QR sul telefono di chi ha creato la stanza.');
+    openDialog([h('h2', {}, 'Inquadra il QR'), h('div.camera', {}, video, h('span.frame', { 'aria-hidden': 'true' })), note], [['Chiudi', '']]);
+    const stop = startScan(video, {
+      onCode(code) {
+        dialog.close();
+        navigator.vibrate?.(40);
+        if (cleanName(rawName)) { act.join(rawName, code); return; }
+        document.getElementById('code').value = code;
+        toast('Codice letto! Scrivi il tuo nome e tocca Entra');
+        document.getElementById('name').focus();
+      },
+      onOther() { note.textContent = 'Questo QR non è di una stanza di Nove carte.'; },
+      onError(text) { video.parentElement.hidden = true; note.textContent = text; },
+    });
+    dialog.addEventListener('close', stop, { once: true });
+  },
   play(move) { session?.play(move, state.view.seq); },
   auto(seat) { session.setAuto(seat); },
   start() { session.start(); },
@@ -188,7 +208,7 @@ async function keepAwake() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return;
+  if (document.hidden) { if (dialog.querySelector('video')) dialog.close(); return; } // spegne la fotocamera
   session?.wake();
   keepAwake();
 });
