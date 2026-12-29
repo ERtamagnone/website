@@ -138,7 +138,7 @@ function middle(v) {
       h('div.stackbox', {}, pile, v.pileCount ? `Sul tavolo: ${v.pileCount}` : 'Tavolo vuoto')));
 }
 
-function mySide(v, act, redraw) {
+function mySide(v, act, redraw, starting) {
   const me = v.players[v.me];
   const swapping = v.phase === 'swap' && !me.ready;
   const legal = v.legal;
@@ -199,7 +199,7 @@ function mySide(v, act, redraw) {
   }
   const hand = h('div.hand', { onscroll: (e) => { handScroll = e.currentTarget.scrollLeft; } },
     v.hand.length ? [...groups.values()].map((g) => h('div.group', {}, g.map((c) => card(c, handProps(c)))))
-      : h('p.empty-hand', {}, me.place ? `Hai finito le carte: sei ${ORD[me.place]}!` : ups.length ? 'Mano finita: ora giochi le carte scoperte' : 'Ora giochi le carte coperte, alla cieca'));
+      : me.place > 0 && h('p.empty-hand', {}, `Hai finito le carte: sei ${ORD[me.place]}!`));
 
   const myTurn = v.phase === 'play' && v.turn === v.me;
   let actions;
@@ -221,7 +221,7 @@ function mySide(v, act, redraw) {
       legal.risk && h('button.btn.main', { type: 'button', onclick: () => act.play({ t: 'risk' }) }, 'Rischia dal mazzo'),
     ];
   } else {
-    actions = !picked.length ? h('p.prompt', {}, v.again ? 'Ancora tu: scegli una carta' : 'Tocca a te: scegli una carta') : h('button.btn.main', { type: 'button', onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
+    actions = !picked.length ? h('p.prompt', {}, v.again ? 'Scegli un’altra carta' : 'Scegli una carta') : h('button.btn.main', { type: 'button', onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
       `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}`);
   }
   const hint = swapping ? 'Tocca una carta in mano e una scoperta per scambiarle'
@@ -229,7 +229,14 @@ function mySide(v, act, redraw) {
     : myTurn && legal.take ? 'Non hai carte da giocare'
       : myTurn && legal.extra.length ? 'Puoi aggiungere anche le scoperte uguali' : null;
 
-  return [h('div.mine', { class: myTurn ? 'turn' : '' }, hand, bench, hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
+  // Senza carte in mano il banco si ingrandisce: sono quelle le carte da giocare.
+  const zoom = !v.hand.length && !me.place;
+  const title = !zoom ? `In mano: ${v.hand.length}` : ups.length ? 'Mano finita: ora le scoperte' : 'Ora le coperte, alla cieca';
+  const cls = [myTurn && 'turn', starting && 'start', zoom && 'zoom', me.place && 'over'].filter(Boolean).join(' ');
+  return [h('div.mine', { class: cls },
+    h('div.tray', {}, h('div.tray-top', {}, h('span', {}, title), myTurn && h('strong.your-turn', {}, v.again ? 'Ancora tu!' : 'Tocca a te!')), hand),
+    h('div.bank', {}, h('span.bank-name', {}, 'Sul banco'), bench),
+    hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
 
 /** Avvisa tutti quando qualcuno finisce la mano, le scoperte o tutte le carte. */
@@ -262,8 +269,10 @@ export function renderTable(root, state, act) {
   const last = v.log[v.log.length - 1];
   const event = last && last.n > shownSeq ? last : null;
   const dealing = arrived && !shownView && v.phase === 'swap' && !v.swapped && v.seq === 0;
+  const playing = (x) => x?.phase === 'play' && x.turn === x.me;
+  const starting = arrived && playing(v) && !playing(shownView);
   if (arrived) { shownView = v; shownSeq = last ? last.n : shownSeq; }
-  const [mine, hand] = mySide(v, act, redraw);
+  const [mine, hand] = mySide(v, act, redraw, starting);
   root.replaceChildren(h('div.table', {},
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
       h('button.link', { type: 'button', onclick: act.rules }, 'Regole'),
@@ -281,11 +290,16 @@ export function renderTable(root, state, act) {
 
 const C = (r, s) => s * 13 + r - 2;
 
+function cameraIcon() {
+  return suitIcon(0, 'M9 4 7.5 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L15 4zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z');
+}
+
 export function renderHome(root, { name, code, install, act }) {
   const nameInput = h('input', { value: name, maxlength: 14, autocomplete: 'nickname', autocapitalize: 'words', placeholder: 'Come ti chiami?', enterkeyhint: 'done', id: 'name' });
   const codeInput = h('input.code-input', { value: code, maxlength: 5, autocomplete: 'off', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', placeholder: 'Codice', enterkeyhint: 'go', 'aria-label': 'Codice stanza', id: 'code' });
   const join = h('form.stack', { onsubmit: (e) => { e.preventDefault(); act.join(nameInput.value, codeInput.value); } },
-    h('div.row', {}, codeInput, h('button.btn', { type: 'submit', class: code ? 'main' : '' }, 'Entra')));
+    h('div.row', {}, codeInput, h('button.btn', { type: 'submit', class: code ? 'main' : '' }, 'Entra')),
+    h('button.btn.scan', { type: 'button', onclick: () => act.scan(nameInput.value) }, cameraIcon(), 'Inquadra il QR'));
   const create = h('button.btn', { type: 'button', class: code ? '' : 'main', onclick: () => act.create(nameInput.value) }, 'Crea una stanza');
   root.replaceChildren(h('div.page', {},
     h('div.fan', { 'aria-hidden': 'true' }, [C(9, 3), C(2, 0), C(13, 2), C(10, 1), C(14, 3)].map((c, i) => card(c, { style: { transform: `rotate(${(i - 2) * 5}deg)` } }))),

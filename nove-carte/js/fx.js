@@ -137,7 +137,16 @@ function scatter(faces, delay) {
 
 /** Spostamenti brevi nella stessa zona: scorrere della mano, alzarsi di una carta scelta. */
 function settle(root, before, skip = new Set()) {
-  for (const el of root.querySelectorAll('.hand [data-card], .bench [data-card]')) {
+  // Il banco cambia misura quando la mano finisce o si riempie: si muovono i posti interi.
+  const spots = [...root.querySelectorAll('.spot')];
+  const zoomed = spots.length > 0 && before.downs.length === spots.length && before.downs[0].w > 0 && Math.abs(measure(spots[0]).w - before.downs[0].w) > 1;
+  if (zoomed) {
+    spots.forEach((el, i) => {
+      const now = measure(el), old = before.downs[i];
+      el.animate([{ transform: `translate(${old.x - now.x}px, ${old.y - now.y}px) scale(${old.w / now.w})` }, { transform: 'none' }], { duration: 340, easing: EASE_OUT });
+    });
+  }
+  for (const el of root.querySelectorAll(zoomed ? '.hand [data-card]' : '.hand [data-card], .bench [data-card]')) {
     const old = before.cards.get(Number(el.dataset.card));
     if (!old || skip.has(el)) continue;
     const now = measure(el);
