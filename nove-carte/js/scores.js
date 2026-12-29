@@ -7,18 +7,22 @@ const list = () => { const v = store.get('scores'); return Array.isArray(v) ? v 
 /** 3 punti al primo, 2 al secondo, 1 al terzo. Chi arriva ultimo non prende punti. */
 export const pointsFor = (place, players) => (!place || place >= players ? 0 : 4 - place);
 
+/** Contano solo le partite con almeno due persone: quelle da soli contro i bot no. */
+export const counts = (view) => view.players.filter((p) => !p.bot).length > 1;
+
 export function record(view) {
-  if (!view.id || view.phase !== 'end') return;
+  if (!view.id || view.phase !== 'end' || !counts(view)) return;
   const games = list();
   if (games.some((g) => g.id === view.id)) return;
-  games.push({ id: view.id, at: Date.now(), players: view.players.map((p) => [p.name, p.place]) });
+  games.push({ id: view.id, at: Date.now(), players: view.players.map((p) => [p.name, p.place, !!p.bot]) });
   store.set('scores', games.slice(-MAX_GAMES));
 }
 
 export function standings() {
   const rows = new Map();
   for (const g of list()) {
-    for (const [name, place] of g.players) {
+    for (const [name, place, bot] of g.players) {
+      if (bot) continue;
       const key = name.toLowerCase();
       const row = rows.get(key) || { key, games: 0, wins: 0, points: 0 };
       row.name = name;
