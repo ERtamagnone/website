@@ -1,5 +1,5 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner, closeQr } from './ui.js';
 import { startScan } from './scan.js';
 import { stopFx } from './fx.js';
 import { record, standings, clearScores } from './scores.js';
@@ -93,6 +93,7 @@ function end() {
   lastCard = false;
   stopFx();
   hideBanner();
+  closeQr();
   serverText = CONNECTING;
   linkBox.hidden = true;
   wakeLock?.release?.().catch(() => {});

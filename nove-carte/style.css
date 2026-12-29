@@ -7,7 +7,7 @@
   --paper: #fbf4e4; --ink: #1c2a2c; --red: #c4321f; --mustard: #f4b73b; --pick: #4fd8ff;
   --text: #f3eee0; --muted: #a9c3c3;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
-  --card-w: 60px; --card-h: 86px;
+  --card-w: 74px; --card-h: 106px;
   --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; margin: 0; }
@@ -68,6 +68,13 @@ input::placeholder { color: #7fa0a1; }
 .invite { display: flex; gap: 18px; align-items: center; }
 .qr { width: 116px; height: 116px; background: #fff; border-radius: 10px; padding: 6px; flex: none; }
 .qr svg { display: block; width: 100%; height: 100%; }
+/* QR ingrandito: sfondo chiaro, così lo schermo illumina e si legge meglio. */
+.qr-zoom { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; background: none; padding: 0; overflow: hidden; }
+.qr-zoom[open] { display: grid; place-items: center; }
+.qr-zoom::backdrop { background: #fff; opacity: 1; transition: opacity 180ms; }
+@starting-style { .qr-zoom::backdrop { opacity: 0; } }
+.qr-zoom.closing::backdrop { opacity: 0; }
+.qr-zoom .qr { width: min(88vw, 80dvh, 520px); height: min(88vw, 80dvh, 520px); border-radius: 0; padding: 16px; outline: none; }
 .people { list-style: none; padding: 0; }
 .people li { display: flex; align-items: center; gap: 10px; min-height: 48px; border-top: 1px solid var(--line); font-size: 18px; font-weight: 600; }
 .people li:last-child { border-bottom: 1px solid var(--line); }
@@ -140,8 +147,9 @@ input::placeholder { color: #7fa0a1; }
 .bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 6px 0 14px; flex: none; }
 .bar strong { font-size: 18px; }
 /* Il tavolo: avversari sul bordo, mazzo e scala al centro. Le misure seguono lo spazio e il numero di giocatori. */
+.table { --mini: 32px; }
 .board {
-  --mini: 32px; flex: 1 1 0; min-height: 0; position: relative; display: grid; gap: 8px 6px; padding: 8px 10px 2px;
+  flex: 1 1 0; min-height: 0; position: relative; display: grid; gap: 8px 6px; padding: 8px 10px 2px;
   grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr) auto;
 }
 .board.few { --mini: 52px; }
@@ -186,27 +194,23 @@ input::placeholder { color: #7fa0a1; }
 .pile .card, .pile .slot { position: absolute; left: calc(var(--i, 0) * var(--card-w) * .34); top: 0; transform: rotate(var(--rot, 0deg)); }
 .pile .slot { left: calc(var(--card-w) * .51); }
 .pile.gone .card { opacity: .4; }
-.news { text-align: center; font-size: 15px; font-weight: 600; min-height: 33px; padding: 6px 14px; text-wrap: balance; flex: none; }
+.news { text-align: center; font-size: 15px; font-weight: 600; min-height: 40px; padding: 4px 14px 15px; text-wrap: balance; flex: none; }
 
-/* Le mie carte: la mano su un vassoio chiaro e rialzato, il banco incassato sotto. */
-.mine { flex: none; position: relative; background: var(--cloth-deep); border-radius: 18px 18px 0 0; padding: 0 0 calc(var(--bottom) + 10px); }
-.tray { position: relative; background: #1c565d; border-radius: 18px 18px 14px 14px; border-top: 3px solid #33757c; box-shadow: 0 5px 12px rgb(0 0 0 / .4); }
-.turn .tray { border-top-color: var(--mustard); }
-.tray-top { display: flex; justify-content: space-between; align-items: center; height: 30px; margin-bottom: -10px; padding: 6px 14px 0; font-size: 14px; font-weight: 600; color: #d3e6e4; }
-.your-turn { background: var(--mustard); color: #2b1d00; font-size: 15px; font-weight: 800; line-height: 24px; padding: 0 12px; border-radius: 12px; }
-.bank { position: relative; padding: 10px 0 0; }
-.bank-name { position: absolute; left: 14px; top: 12px; font-size: 13px; font-weight: 600; color: var(--muted); max-width: 52px; line-height: 1.2; }
-.bench { display: flex; justify-content: center; gap: 12px; --card-w: 46px; --card-h: 66px; padding: 0 0 8px; }
+/* Le mie carte: la mano grande e a ventaglio, il banco piccolo e posato sul panno. */
+.mine { flex: none; position: relative; background: var(--cloth-deep); border-radius: 18px 18px 0 0; border-top: 3px solid transparent; padding: 0 0 calc(var(--bottom) + 10px); }
+.mine.turn { border-top-color: var(--mustard); }
+.your-turn { position: absolute; z-index: 2; top: -15px; left: calc(50% - 62px); width: 124px; text-align: center; background: var(--mustard); color: #2b1d00; font-size: 16px; font-weight: 800; line-height: 27px; border-radius: 14px; pointer-events: none; }
+.bank { width: max-content; margin: 2px auto 8px; padding: 6px 14px; border-radius: 14px; background: #14474e; box-shadow: inset 0 2px 5px rgb(0 0 0 / .45); }
+.bench { display: flex; justify-content: center; gap: 12px; --card-w: 40px; --card-h: 57px; }
+.over .bank { display: none; }
 /* Mano finita: il banco prende il posto della mano. */
 .zoom .hand { display: none; }
-.zoom .tray-top { margin-bottom: 0; padding-bottom: 6px; height: 36px; }
-.zoom .bank { padding-top: 16px; }
-.zoom .bank-name, .over .bank { display: none; }
-.zoom .bench { --card-w: 84px; --card-h: 120px; gap: 18px; padding-bottom: 12px; }
+.zoom .bank { margin: 22px auto 12px; padding: 12px 16px; }
+.zoom .bench { --card-w: 86px; --card-h: 123px; gap: 16px; }
 /* Inizio del mio turno: un lampo sul bordo e l'etichetta che entra. */
 .start .your-turn { animation: your-turn 380ms var(--ease-out) 260ms both; }
-@keyframes your-turn { from { transform: translateX(24px) scale(.95); opacity: 0; } }
-.start .tray::after { content: ''; position: absolute; inset: -3px 0 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mustard), 0 0 26px 4px rgb(244 183 59 / .75); opacity: 0; pointer-events: none; animation: my-glow 720ms ease 260ms; }
+@keyframes your-turn { from { transform: translateY(12px) scale(.95); opacity: 0; } }
+.start::after { content: ''; position: absolute; inset: -3px 0 0; border-radius: inherit; box-shadow: inset 0 4px 0 var(--mustard), inset 0 22px 30px -12px rgb(244 183 59 / .6), 0 -4px 22px rgb(244 183 59 / .7); opacity: 0; pointer-events: none; animation: my-glow 720ms ease 260ms; }
 @keyframes my-glow { 30% { opacity: 1; } }
 .spot { position: relative; width: var(--card-w); height: calc(var(--card-h) + 8px); }
 .spot > .card { position: absolute; left: 0; top: 0; }
@@ -215,6 +219,11 @@ input::placeholder { color: #7fa0a1; }
 .hand { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; padding: 18px 14px 8px; min-height: calc(var(--card-h) + 24px); }
 .hand::-webkit-scrollbar { display: none; }
 .hand::before, .hand::after { content: ''; margin: auto; }
+/* Ventaglio: le carte si sovrappongono quanto serve per stare nello schermo. */
+.fanned { overflow: visible; padding-bottom: 14px; }
+.fanned .card { transform: translateY(var(--drop)) rotate(var(--rot)); }
+.fanned .card + .card { margin-left: calc(min(var(--card-w) + 4px, (min(100vw, 560px) - 40px - var(--card-w)) / var(--gaps)) - var(--card-w)); }
+.fanned .card.on { transform: translateY(calc(var(--drop) - 12px)) rotate(var(--rot)); }
 .group { display: flex; flex: none; margin-right: 6px; }
 .group:last-child { margin-right: 0; }
 .group .card + .card { margin-left: calc(var(--card-w) * -1 + 32px); }
@@ -299,29 +308,45 @@ dialog .btn:not(.main, .danger) { background: #e6dcc4; }
 
 /* Telefoni bassi */
 @media (max-height: 700px) {
-  :root { --card-w: 52px; --card-h: 74px; }
-  .bench { --card-w: 42px; --card-h: 60px; }
+  :root { --card-w: 64px; --card-h: 92px; }
+  .bench { --card-w: 36px; --card-h: 51px; }
   .zoom .bench { --card-w: 76px; --card-h: 109px; }
-  .hand { padding-top: 18px; }
   .page { gap: 16px; }
 }
 @media (max-height: 600px) {
-  :root { --card-w: 46px; --card-h: 66px; }
-  .bench { --card-w: 36px; --card-h: 51px; padding-bottom: 2px; }
+  :root { --card-w: 54px; --card-h: 77px; }
+  .bench { --card-w: 30px; --card-h: 43px; }
   .zoom .bench { --card-w: 62px; --card-h: 89px; }
-  .bank { padding-top: 7px; }
-  .tray-top { height: 26px; padding-top: 4px; }
+  .bank { margin: 0 auto 4px; padding: 4px 12px; }
   .hand { padding-bottom: 5px; }
+  .fanned { padding-bottom: 9px; }
   .board { --mini: 27px; gap: 6px 4px; }
   .board.many { --mini: 24px; }
   .many .side { gap: 4px; }
   .many .who { line-height: 16px; }
   .many .seat { padding: 2px 5px 4px; }
-  .actions { min-height: 44px; }
-  .actions .btn { min-height: 44px; }
+  .actions, .actions .btn { min-height: 44px; }
   .bar { min-height: 40px; }
-  .news { min-height: 28px; padding: 3px 12px; }
+  .news { min-height: 34px; padding: 1px 12px 13px; font-size: 14px; }
 }
+/* Scelta iniziale delle scoperte: giocatori in alto, le mie carte più grandi possibile. */
+.choosing {
+  --mini: 32px;
+  --pick-h: calc((100dvh - var(--top) - var(--bottom) - 262px - var(--rows) * (var(--mini) + 40px)) / 2);
+  --pick-w: clamp(44px, min(25vw, var(--pick-h) / 1.43), 124px);
+}
+.choosing .board { flex: none; display: block; padding: 10px 10px 4px; }
+.crowd { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 158px)); justify-content: center; gap: 12px 8px; }
+.lineup .middle { position: absolute; left: 25%; right: 25%; bottom: -120px; height: 120px; opacity: 0; pointer-events: none; }
+.choosing .who { padding-right: 13px; }
+.choosing .news { font-size: 20px; font-weight: 800; padding: 6px 14px; min-height: 40px; }
+.choosing .mine { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.choosing .hand { --card-w: var(--pick-w); --card-h: calc(var(--pick-w) * 1.43); margin-top: auto; padding: 18px 14px 16px; flex: none; }
+.choosing .fanned .card + .card, .choosing .hand .card + .card { margin-left: 6px; }
+.choosing .bench { --card-w: var(--pick-w); --card-h: calc(var(--pick-w) * 1.43); }
+.choosing .bank { margin: 0 auto auto; padding: 10px 14px; }
+.choosing .hint { padding-top: 6px; }
+@media (max-height: 600px) { .choosing { --mini: 24px; --pick-h: calc((100dvh - var(--top) - var(--bottom) - 254px - var(--rows) * (var(--mini) + 36px)) / 2); } .choosing .crowd { gap: 9px 6px; } .choosing .hand { padding-bottom: 10px; } .choosing .bank { padding: 6px 12px; } }
 @media (prefers-reduced-motion: reduce) {
   * { animation: none !important; transition: none !important; }
   #banner.show { opacity: 1; transform: translate(-50%, -50%); }

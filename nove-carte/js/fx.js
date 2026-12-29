@@ -151,10 +151,11 @@ function settle(root, before, skip = new Set()) {
     if (!old || skip.has(el)) continue;
     const now = measure(el);
     const dx = old.x - now.x, dy = old.y - now.y;
-    if (Math.abs(dx) + Math.abs(dy) < 1) continue;
+    const grow = old.w / now.w;
+    if (Math.abs(dx) + Math.abs(dy) < 1 && Math.abs(grow - 1) < 0.02) continue;
     const base = getComputedStyle(el).transform;
     const rest = base === 'none' ? '' : base;
-    el.animate([{ transform: `translate(${dx}px, ${dy}px) ${rest}` }, { transform: rest || 'none' }], { duration: 200, easing: EASE_OUT });
+    el.animate([{ transform: `translate(${dx}px, ${dy}px) ${rest} scale(${grow})` }, { transform: `${rest} scale(1)` }], { duration: Math.abs(grow - 1) < 0.02 ? 200 : 340, easing: EASE_OUT });
   }
 }
 
@@ -233,6 +234,11 @@ export function animateTable(root, before, view, event, face) {
     fly(face(c), from, measure(node), { delay: next + (old && !taking ? 0 : i * gap), flip: !old && !taking, reveal: node, wait: next > 0 || !old });
   });
   settle(root, before, flown);
+  // Finita la scelta iniziale i giocatori prendono posto attorno al tavolo.
+  for (const node of root.querySelectorAll('[data-seat]')) {
+    const old = before.seats.get(Number(node.dataset.seat)), to = now.seats.get(Number(node.dataset.seat));
+    if (old && Math.hypot(old.x - to.x, old.y - to.y) > 24) node.animate([{ transform: `translate(${old.x - to.x}px, ${old.y - to.y}px)` }, { transform: 'none' }], { duration: 340, easing: EASE_OUT });
+  }
 }
 
 /** Tiene ferma una carta al suo posto finché non tocca a lei muoversi. */

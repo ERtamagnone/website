@@ -90,13 +90,14 @@ let shownSeq = -1;     // ultima giocata già animata
 let shownView = null;  // stato già disegnato: se arriva lo stesso è solo una selezione
 let handScroll = 0;
 
-export function resetTable() { picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); hideBanner(); }
+export function resetTable() {
+  closeQr(); picked = []; swapUp = swapHand = null; shownSeq = -1; shownView = null; handScroll = 0; stopFx(); hideBanner(); }
 
 function seat(v, i, state, act) {
   const p = v.players[i];
   let body;
   if (p.place) body = h('div.note', {}, `Finito ${ORD[p.place]}`);
-  else if (!p.online && !p.auto && state.host && (v.phase === 'swap' ? !p.ready : v.turn === i)) {
+  else if (!p.online && !p.auto && state.host && v.phase === 'play' && v.turn === i) {
     body = h('button.note.link', { type: 'button', onclick: () => act.auto(i) }, 'Sostituisci');
   } else {
     body = h('div.minis', {}, p.down.map((d, s) => (p.up[s] != null ? mini(p.up[s]) : h('span.mini', { class: d ? 'back' : 'none' }))));
@@ -113,6 +114,9 @@ const SIDES = [0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 3, 3];
 function board(v, state, act) {
   const n = v.players.length;
   const order = Array.from({ length: n - 1 }, (_, k) => seat(v, (v.me + 1 + k) % n, state, act));
+  if (v.phase === 'swap') { // scelta delle scoperte: contano solo i giocatori, il tavolo resta nascosto
+    return h('div.board.lineup', {}, h('div.crowd', {}, order), middle(v));
+  }
   const side = SIDES[n - 1];
   // Il turno gira in senso orario: sinistra dal basso, in alto, destra verso il basso.
   const west = order.slice(0, side).reverse();
@@ -197,9 +201,16 @@ function mySide(v, act, redraw, starting) {
     if (!groups.has(rank(c))) groups.set(rank(c), []);
     groups.get(rank(c)).push(c);
   }
-  const hand = h('div.hand', { onscroll: (e) => { handScroll = e.currentTarget.scrollLeft; } },
-    v.hand.length ? [...groups.values()].map((g) => h('div.group', {}, g.map((c) => card(c, handProps(c)))))
-      : me.place > 0 && h('p.empty-hand', {}, `Hai finito le carte: sei ${ORD[me.place]}!`));
+  // Poche carte: a ventaglio, come tenute in mano. Tante: in fila per valore, da scorrere.
+  const sorted = [...groups.values()];
+  const fan = v.hand.length <= 8;
+  const held = (c, k) => {
+    const off = k - (v.hand.length - 1) / 2;
+    return card(c, { ...handProps(c), style: { '--rot': `${off * 2.4}deg`, '--drop': `${off * off * 1.3}px` } });
+  };
+  const hand = h('div.hand', { class: fan ? 'fanned' : '', style: { '--gaps': Math.max(1, v.hand.length - 1) }, onscroll: (e) => { handScroll = e.currentTarget.scrollLeft; } },
+    me.place > 0 ? h('p.empty-hand', {}, `Hai finito le carte: sei ${ORD[me.place]}!`)
+      : fan ? sorted.flat().map(held) : sorted.map((g) => h('div.group', {}, g.map((c) => card(c, handProps(c))))));
 
   const myTurn = v.phase === 'play' && v.turn === v.me;
   let actions;
@@ -224,18 +235,17 @@ function mySide(v, act, redraw, starting) {
     actions = !picked.length ? h('p.prompt', {}, v.again ? 'Scegli un’altra carta' : 'Scegli una carta') : h('button.btn.main', { type: 'button', onclick: () => { const c = picked; picked = []; act.play({ t: 'play', cards: c }); } },
       `Gioca ${picked.length > 1 ? picked.length + ' × ' : ''}${NAME[rank(picked[0])]}`);
   }
-  const hint = swapping ? 'Tocca una carta in mano e una scoperta per scambiarle'
+  const hint = swapping ? 'Tocca una carta in mano e una scoperta'
     : legal.add.length ? 'Fai presto: vale finché il prossimo non gioca'
     : myTurn && legal.take ? 'Non hai carte da giocare'
       : myTurn && legal.extra.length ? 'Puoi aggiungere anche le scoperte uguali' : null;
 
   // Senza carte in mano il banco si ingrandisce: sono quelle le carte da giocare.
   const zoom = !v.hand.length && !me.place;
-  const title = !zoom ? `In mano: ${v.hand.length}` : ups.length ? 'Mano finita: ora le scoperte' : 'Ora le coperte, alla cieca';
-  const cls = [myTurn && 'turn', starting && 'start', zoom && 'zoom', me.place && 'over'].filter(Boolean).join(' ');
+  const cls = [myTurn && 'turn', starting && 'start', zoom && 'zoom', swapping && 'swapping', me.place && 'over'].filter(Boolean).join(' ');
   return [h('div.mine', { class: cls },
-    h('div.tray', {}, h('div.tray-top', {}, h('span', {}, title), myTurn && h('strong.your-turn', {}, v.again ? 'Ancora tu!' : 'Tocca a te!')), hand),
-    h('div.bank', {}, h('span.bank-name', {}, 'Sul banco'), bench),
+    myTurn && h('strong.your-turn', {}, v.again ? 'Ancora tu!' : 'Tocca a te!'),
+    hand, h('div.bank', {}, bench),
     hint && h('p.hint', {}, hint), h('div.actions', {}, actions)), hand];
 }
 
@@ -273,12 +283,14 @@ export function renderTable(root, state, act) {
   const starting = arrived && playing(v) && !playing(shownView);
   if (arrived) { shownView = v; shownSeq = last ? last.n : shownSeq; }
   const [mine, hand] = mySide(v, act, redraw, starting);
-  root.replaceChildren(h('div.table', {},
+  const rivals = v.players.length - 1;
+  const cols = rivals <= 3 ? rivals : rivals === 5 || rivals === 6 ? 3 : 4;
+  root.replaceChildren(h('div.table', { class: v.phase === 'swap' ? 'choosing' : '', style: { '--cols': cols, '--rows': Math.ceil(rivals / cols) } },
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
       h('button.link', { type: 'button', onclick: act.rules }, 'Regole'),
       h('button.link', { type: 'button', onclick: act.leave }, 'Esci'))),
     board(v, state, act),
-    h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Prima di iniziare puoi cambiare le tue scoperte' : news(v)), mine));
+    h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
   if (arrived && event) announce(root, v, event);
   if (dealing) dealTable(root, card);
@@ -316,10 +328,42 @@ export function renderWaiting(root, text, serverText, onCancel) {
   root.replaceChildren(h('div.page.waiting', {}, h('div.stack.center', {}, h('h2', {}, text), h('p.muted', { id: 'servers' }, serverText)), h('button.btn', { type: 'button', onclick: onCancel }, 'Annulla')));
 }
 
+let bigQr = null;
+export function closeQr() { bigQr?.remove(); bigQr = null; }
+
+/** Ingrandisce il QR a tutto schermo; un altro tocco lo riporta dov'era. */
+function zoomQr(small) {
+  closeQr();
+  const big = h('button.qr', { type: 'button', 'aria-label': 'Riduci il codice QR' }, small.firstChild.cloneNode(true));
+  const box = bigQr = h('dialog.qr-zoom', { 'aria-label': 'Codice QR ingrandito' }, big);
+  document.body.append(box);
+  box.showModal();
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const move = (back) => {
+    // La stanza può essersi ridisegnata nel frattempo: si cerca il QR piccolo attuale.
+    const a = (document.querySelector('.invite .qr') || big).getBoundingClientRect();
+    const b = big.getBoundingClientRect();
+    const from = `translate(${a.left + a.width / 2 - b.left - b.width / 2}px, ${a.top + a.height / 2 - b.top - b.height / 2}px) scale(${a.width / b.width})`;
+    const frames = [{ transform: from }, { transform: 'none' }];
+    return big.animate(back ? frames.reverse() : frames, { duration: calm ? 0 : back ? 200 : 280, easing: 'cubic-bezier(.23, 1, .32, 1)', fill: 'both' });
+  };
+  move(false);
+  let closing = false;
+  const close = (e) => {
+    e.preventDefault();
+    if (closing) return;
+    closing = true;
+    box.classList.add('closing');
+    move(true).onfinish = () => { if (bigQr === box) closeQr(); };
+  };
+  box.addEventListener('click', close);
+  box.addEventListener('cancel', close);
+}
+
 export function renderLobby(root, state, { url, serverText, act }) {
   const { members, host, you, code } = state;
   const online = members.filter((m) => m.online).length;
-  const qr = h('div.qr', { role: 'img', 'aria-label': 'Codice QR per entrare nella stanza' });
+  const qr = h('button.qr', { type: 'button', 'aria-label': 'Ingrandisci il codice QR', onclick: () => zoomQr(qr) });
   try {
     const q = window.qrcode(0, 'M');
     q.addData(url);

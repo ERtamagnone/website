@@ -212,7 +212,9 @@ export class Host {
     this.changed();
   }
 
+  /** Sostituisce chi è scollegato, ma solo a partita iniziata: le scoperte le sceglie sempre il giocatore. */
   setAuto(seat) {
+    if (this.game?.phase !== 'play') return;
     const m = this.member(this.seats[seat]);
     if (m && !m.online) { m.auto = true; this.changed(); }
   }
