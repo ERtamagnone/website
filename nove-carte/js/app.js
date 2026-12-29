@@ -1,7 +1,8 @@
 import { Host, Guest, store, cleanCode, cleanName, CODE_LENGTH } from './net.js';
-import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner, closeQr } from './ui.js';
+import { h, renderHome, renderLobby, renderTable, renderEnd, renderWaiting, resetTable, rulesContent, standingsTable, hideBanner, closeQr, colorHelp } from './ui.js';
 import { startScan } from './scan.js';
 import { stopFx } from './fx.js';
+import { play as sound } from './sound.js';
 import { record, standings, clearScores } from './scores.js';
 
 const root = document.getElementById('app');
@@ -71,7 +72,7 @@ const events = {
     state = s;
     draw();
     const mine = s.stage === 'game' && s.view.phase === 'play' && (s.view.turn === s.view.me || s.view.legal.add.length > 0);
-    if (mine && !wasMyTurn) navigator.vibrate?.(60);
+    if (mine && !wasMyTurn) { navigator.vibrate?.(60); sound('turn', 520); } // dopo il suono della carta
     wasMyTurn = mine;
     keepAwake();
   },
@@ -157,6 +158,7 @@ const act = {
   kick(id) { session.kick(id); },
   again() { session.backToLobby(); },
   rules,
+  colors() { openDialog([h('h2', {}, 'I colori sembrano sbagliati?'), ...colorHelp()], [['Ho capito', 'main']]); },
   scores() {
     const rows = standings();
     openDialog([h('h2', {}, 'Classifica generale'), standingsTable(rows)], [['Chiudi', 'main'], ...(rows.length ? [['Azzera', '', act.clearScores]] : [])]);

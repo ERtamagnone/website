@@ -1,7 +1,8 @@
 // Disegno delle schermate. Non conosce la rete: riceve lo stato e chiama le azioni passate da app.js.
 import { rank, suit } from './engine.js';
 import { MAX_BOTS } from './bot.js';
-import { animateTable, capture, confetti, dealTable, moveSelection, stopFx } from './fx.js';
+import { animateTable, calm, capture, confetti, dealTable, FLY, moveSelection, stopFx } from './fx.js';
+import { isOn, play as sound, toggle as toggleSound } from './sound.js';
 import { counts, pointsFor } from './scores.js';
 
 /** Crea un elemento. I testi passano sempre da textContent, mai da HTML. */
@@ -64,6 +65,8 @@ const botIcon = () => suitIcon(0, 'M11 2h2v3h5a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H6a3
 
 const ICON = {
   rules: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2.8c-2.2 0-3.8 1.4-3.9 3.4h2.2c.1-.9.7-1.5 1.7-1.5s1.6.6 1.6 1.4c0 .8-.4 1.2-1.3 1.8-1 .7-1.5 1.4-1.5 2.7v.4H13v-.3c0-.7.3-1.1 1.2-1.7 1.1-.7 1.7-1.6 1.7-2.9 0-2-1.6-3.3-3.9-3.3zM11.9 15.8a1.3 1.3 0 1 0 0 2.6 1.3 1.3 0 0 0 0-2.6z',
+  soundOn: 'M3 9v6h4l5 5V4L7 9zm11-1.2v8.4a4.5 4.5 0 0 0 0-8.4zm0-4.6v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z',
+  soundOff: 'M3 9v6h4l5 5V4L7 9zm18.5 1.2-1.4-1.4-2.6 2.6-2.6-2.6-1.4 1.4 2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
   exit: 'M5 3h8a2 2 0 0 1 2 2v3h-2V5H5v14h8v-3h2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm12.5 4.5L22 12l-4.5 4.5-1.4-1.4 2.1-2.1H9v-2h9.2l-2.1-2.1z',
 };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -282,6 +285,26 @@ function announce(root, v, e) {
 }
 export function hideBanner() { document.getElementById('banner').classList.remove('show'); }
 
+/** Suono dell'ultima giocata, quando la carta arriva sul tavolo. */
+function playSound(e) {
+  if (e.k !== 'play') return;
+  const at = calm.matches ? 0 : FLY - 60;
+  e.cards.forEach((c, i) => sound('card', at + i * 70));
+  if (e.reset) sound('rewind', at + 60);
+  else if (rank(e.cards[0]) === 10) sound('fire', at + 60);
+}
+
+function soundButton() {
+  const button = h('button.icon-btn', { type: 'button', 'aria-label': 'Suoni', onclick: () => { toggleSound(); show(); } });
+  const show = () => {
+    button.setAttribute('aria-pressed', String(isOn()));
+    button.title = isOn() ? 'Spegni i suoni' : 'Accendi i suoni';
+    button.replaceChildren(suitIcon(0, isOn() ? ICON.soundOn : ICON.soundOff));
+  };
+  show();
+  return button;
+}
+
 export function renderTable(root, state, act) {
   const v = state.view;
   const redraw = () => renderTable(root, state, act);
@@ -298,12 +321,13 @@ export function renderTable(root, state, act) {
   const cols = rivals <= 3 ? rivals : rivals === 5 || rivals === 6 ? 3 : 4;
   root.replaceChildren(h('div.table', { class: v.phase === 'swap' ? 'choosing' : '', style: { '--cols': cols, '--rows': Math.ceil(rivals / cols) } },
     h('div.bar', {}, h('strong', {}, 'Nove carte'), h('div', {},
+      soundButton(),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Regole', title: 'Regole', onclick: act.rules }, suitIcon(0, ICON.rules)),
       h('button.icon-btn', { type: 'button', 'aria-label': 'Esci', title: 'Esci', onclick: act.leave }, suitIcon(0, ICON.exit)))),
     board(v, state, act),
     h('p.news', { 'aria-live': 'polite' }, v.phase === 'swap' ? 'Scegli le tue carte scoperte' : news(v)), mine));
   hand.scrollLeft = handScroll;
-  if (arrived && event) announce(root, v, event);
+  if (arrived && event) { announce(root, v, event); playSound(event); }
   if (dealing) dealTable(root, card);
   else if (arrived) animateTable(root, before, v, event, card);
   else moveSelection(root, before);
@@ -342,7 +366,8 @@ export function renderHome(root, { name, code, install, act }) {
     install && h('div.install.push', {}, h('p', {}, 'Mettilo sul telefono come un’app.'), h('button.btn', { type: 'button', onclick: act.install }, 'Installa')),
     h('div.row.links', { class: install ? '' : 'push' },
       h('button.link', { type: 'button', onclick: act.rules }, 'Come si gioca'),
-      h('button.link', { type: 'button', onclick: act.scores }, 'Classifica generale'))));
+      h('button.link', { type: 'button', onclick: act.scores }, 'Classifica generale')),
+    recolors() && h('button.link', { type: 'button', onclick: act.colors }, 'I colori sembrano sbagliati?')));
 }
 
 export function renderWaiting(root, text, serverText, onCancel) {
@@ -482,11 +507,20 @@ export function renderEnd(root, state, { rows, act }) {
   if (party) {
     const r = root.querySelector('.p1 .medal').getBoundingClientRect();
     confetti({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, 90, 760);
+    if (my === 1) sound('win', calm.matches ? 0 : 600);
   }
 }
 
+const list = (...items) => h('ul', {}, items.map((t) => h('li', {}, t)));
+
+/** Alcuni browser ricolorano i siti con la modalità scura e possono ignorare la richiesta di non farlo. */
+export const colorHelp = () => [
+  h('p', {}, 'Con la modalità scura alcuni browser cambiano i colori dei siti: le carte diventano nere e i pulsanti si leggono male.'),
+  list('La soluzione più semplice: apri il gioco con Chrome e installalo da lì.', 'Con Samsung Internet: apri Impostazioni, poi Labs, e attiva “Usa tema scuro del sito web”. Il nome può cambiare con la versione.', 'Con altri browser: nelle impostazioni spegni la modalità scura per i siti.'),
+];
+const recolors = () => /SamsungBrowser/i.test(navigator.userAgent) && matchMedia('(prefers-color-scheme: dark)').matches;
+
 export function rulesContent() {
-  const list = (...items) => h('ul', {}, items.map((t) => h('li', {}, t)));
   return [
     h('h2', {}, 'Come si gioca'),
     h('p', {}, 'Vince chi finisce per primo tutte le carte. Si continua fino al terzo posto.'),
@@ -502,5 +536,6 @@ export function rulesContent() {
     list('Finito il mazzo, finisci le carte in mano, poi le scoperte, infine le coperte, una alla volta e alla cieca.', 'Finché hai carte in mano non puoi giocare le scoperte, anche quando raccogli dal tavolo.', 'Se butti insieme tutte le ultime carte in mano, puoi aggiungere le scoperte dello stesso valore.'),
     h('h3', {}, 'Classifica generale'),
     list('3 punti al primo, 2 al secondo, 1 al terzo. L’ultimo non prende punti.', 'Ogni telefono conta le partite finite a cui ha partecipato, in base ai nomi: usate sempre lo stesso.', 'I bot non entrano in classifica e le partite da soli contro i bot non contano.'),
+    h('h3', {}, 'I colori sembrano sbagliati?'), ...colorHelp(),
   ];
 }

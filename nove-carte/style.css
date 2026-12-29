@@ -2,6 +2,9 @@
   font-family: Bricolage; src: url(vendor/bricolage.woff2) format('woff2');
   font-weight: 200 800; font-display: swap;
 }
+/* La grafica è già scura: si chiede ai browser di non ricolorarla. */
+:root { color-scheme: dark; color-scheme: only dark; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: only dark; } }
 :root {
   --cloth: #0d3338; --cloth-deep: #092629; --cloth-up: #16464c; --line: #2a5f65;
   --paper: #fbf4e4; --ink: #1c2a2c; --red: #c4321f; --mustard: #f4b73b; --pick: #4fd8ff;

@@ -3,11 +3,11 @@
 
 const EASE_OUT = 'cubic-bezier(.23, 1, .32, 1)';
 const EASE_MOVE = 'cubic-bezier(.77, 0, .175, 1)';
-const FLY = 380;      // viaggio di una carta
+export const FLY = 380;      // viaggio di una carta
 const STAGGER = 80;   // tra una carta pescata e la successiva
 const HOLD = 620;     // tempo per leggere una carta girata andata male
 
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
+export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 let layer;
 let live = [];
 let hidden = [];
